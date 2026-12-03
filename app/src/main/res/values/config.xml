@@ -580,6 +580,11 @@
     <!-- The film channel for the second catalog, "Nové filmy" ("🎥 Title 2026 / 🖥 Web-dl Released"). Empty = none. -->
     <string name="movreleases_channel" translatable="false">MOVIERELEASECHANNEL1</string>
     <integer name="tvreleases_port">7979</integer>
+    <!-- Two more rows from the same add-on: Cinemeta's popular documentaries, films and series. -->
+    <bool name="docs_catalogs">true</bool>
+    <!-- Jellyfin libraries as TV Releases catalogs (2026-12-03). The API key is not here: it lives in
+         files/jellyfin_key.txt on the Streamer (one line). Empty URL turns the catalogs off. -->
+    <string name="jellyfin_url" translatable="false">http://vod.wnet-store.eu</string>
     <!-- idle_off_minutes: no key from the remote for this long while the screen is on (and no music app playing)
          asks "Pozeráš ešte?" and switches the TV off 2 minutes later unless a key is pressed (PowerOff). 0 = never. -->
     <integer name="idle_off_minutes">120</integer>

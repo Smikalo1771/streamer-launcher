@@ -42,6 +42,14 @@ import java.util.regex.Pattern;
  * 🖥 Web-dl Released", config.xml movreleases_channel), matched on Cinemeta by title and year, with the source quality
  * (Web-DL, or HDCam, a recording made in a cinema) shown with each film.
  *
+ * Two more catalogs, "Dokumenty – filmy" and "Dokumenty – seriály" (config.xml docs_catalogs, 2026-12-03), pass
+ * Cinemeta's popular documentaries through, page by page.
+ *
+ * Jellyfin (config.xml jellyfin_url, 2026-12-03): every library of the user's Jellyfin server becomes a catalog
+ * "jf-<library id>" (movies as movie, shows as series, mixed libraries as both), newest first, 50 a page. Only items
+ * with an IMDb id are listed, so a pick opens the normal Nuvio page, where Nuvio's own Jellyfin connection and the
+ * add-ons offer streams. The API key is read from files/jellyfin_key.txt (written by the user, never committed).
+ *
  * Install in Nuvio: http://127.0.0.1:7979/manifest.json. Started from HomeKeyService, which runs all the time.
  * Cached in files/tvreleases.json (the catalog) and files/tvreleases_ids.json (title to IMDb id), so the catalog
  * answers at once after a restart; it is refreshed in the background when older than REFRESH_MS.
@@ -64,7 +72,19 @@ final class TvReleasesAddon {
     private volatile String catalogJson, movieJson;
     private volatile long builtAt, movieBuiltAt;
     private volatile boolean refreshing, movieRefreshing;
+    private final boolean docs;
+    private final java.util.Map<String, String> docsCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<String, Long> docsTime = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long DOCS_MS = 6 * 3600_000L;
+    private static final Pattern SKIP = Pattern.compile("skip=(\\d+)");
     private JSONObject ids;      // normalized title -> {id, name, poster, ...} or {miss: time}
+    private final String jfUrl;
+    private final File jfKeyFile;
+    private volatile String jfUser;
+    private volatile JSONArray jfViews;
+    private volatile long jfViewsAt;
+    private static final long JF_VIEWS_MS = 10 * 60_000L, JF_PAGE_MS = 10 * 60_000L;
+    private static final int JF_PAGE = 50;
 
     static synchronized void start(Context c) {
         if (instance != null) return;
@@ -76,11 +96,15 @@ final class TvReleasesAddon {
         context = c;
         channel = c.getString(R.string.tvreleases_channel);
         movieChannel = c.getString(R.string.movreleases_channel);
+        docs = c.getResources().getBoolean(R.bool.docs_catalogs);
         port = c.getResources().getInteger(R.integer.tvreleases_port);
         File dir = c.getExternalFilesDir(null) != null ? c.getExternalFilesDir(null) : c.getFilesDir();
         catalogFile = new File(dir, "tvreleases.json");
         idsFile = new File(dir, "tvreleases_ids.json");
         movieFile = new File(dir, "movreleases.json");
+        String u = c.getString(R.string.jellyfin_url).trim();
+        jfUrl = u.endsWith("/") ? u.substring(0, u.length() - 1) : u;
+        jfKeyFile = new File(dir, "jellyfin_key.txt");
         try {
             if (catalogFile.isFile()) {
                 catalogJson = read(catalogFile);
@@ -145,6 +169,14 @@ final class TvReleasesAddon {
                 body = path.contains("skip=") && !path.contains("skip=0") ? "{\"metas\":[]}" : catalog();
             } else if (!movieChannel.isEmpty() && path.startsWith("/catalog/movie/movreleases")) {
                 body = path.contains("skip=") && !path.contains("skip=0") ? "{\"metas\":[]}" : movieCatalog();
+            } else if (docs && (path.startsWith("/catalog/movie/docs") || path.startsWith("/catalog/series/docs"))) {
+                Matcher sk = SKIP.matcher(path);
+                body = docs(path.startsWith("/catalog/movie/") ? "movie" : "series", sk.find() ? sk.group(1) : "0");
+            } else if (path.startsWith("/catalog/movie/jf-") || path.startsWith("/catalog/series/jf-")) {
+                Matcher jm = JF_PATH.matcher(path);
+                Matcher sk = SKIP.matcher(path);
+                body = jm.find() ? jellyfin(jm.group(1), jm.group(2), sk.find() ? Integer.parseInt(sk.group(1)) : 0)
+                        : "{\"metas\":[]}";
             } else {
                 code = 404;
                 body = "{\"err\":\"not found\"}";
@@ -178,9 +210,34 @@ final class TvReleasesAddon {
             types.put("movie");
             about += " a nové filmy podľa @" + movieChannel;
         }
+        if (docs) {
+            JSONArray skip = new JSONArray().put(new JSONObject().put("name", "skip").put("isRequired", false));
+            cats.put(new JSONObject().put("type", "movie").put("id", "docs").put("name", "Dokumenty – filmy")
+                    .put("extra", skip));
+            cats.put(new JSONObject().put("type", "series").put("id", "docs").put("name", "Dokumenty – seriály")
+                    .put("extra", new JSONArray(skip.toString())));
+            if (!types.toString().contains("movie")) types.put("movie");
+            about += ", populárne dokumenty";
+        }
+        JSONArray views = jellyfinViews();
+        for (int i = 0; views != null && i < views.length(); i++) {
+            JSONObject v = views.getJSONObject(i);
+            String ct = v.optString("CollectionType", "");
+            String name = v.optString("Name", "Jellyfin");
+            if (ct.equals("music") || ct.equals("musicvideos") || ct.equals("livetv") || ct.equals("playlists")
+                    || ct.equals("books") || ct.equals("photos") || ct.equals("boxsets")) continue;
+            boolean movie = !ct.equals("tvshows"), series = !ct.equals("movies");
+            JSONArray skip = new JSONArray().put(new JSONObject().put("name", "skip").put("isRequired", false));
+            if (movie) cats.put(new JSONObject().put("type", "movie").put("id", "jf-" + v.getString("Id"))
+                    .put("name", series ? name + " – filmy" : name).put("extra", skip));
+            if (series) cats.put(new JSONObject().put("type", "series").put("id", "jf-" + v.getString("Id"))
+                    .put("name", movie ? name + " – seriály" : name).put("extra", new JSONArray(skip.toString())));
+            if (!types.toString().contains("movie")) types.put("movie");
+        }
+        if (views != null && views.length() > 0) about += ", knižnice Jellyfinu";
         return new JSONObject()
                 .put("id", "sk.filip.tvreleases")
-                .put("version", "1.1.0")
+                .put("version", "1.3.0")
                 .put("name", "TV Releases")
                 .put("description", about + ". Klik otvorí seriál alebo film; prehráva sa z tvojich ostatných doplnkov.")
                 .put("resources", new JSONArray().put("catalog"))
@@ -214,6 +271,188 @@ final class TvReleasesAddon {
             t.start();
         }
         return movieJson != null ? movieJson : "{\"metas\":[]}";
+    }
+
+    /** Cinemeta's popular documentaries of a type, one page of 50 from skip; cached for DOCS_MS. */
+    private String docs(String type, String skip) {
+        String key = type + ":" + skip;
+        Long at = docsTime.get(key);
+        if (at != null && System.currentTimeMillis() - at < DOCS_MS) return docsCache.get(key);
+        try {
+            String json = get(CINEMETA + "/catalog/" + type + "/top/genre=Documentary"
+                    + ("0".equals(skip) ? "" : "&skip=" + skip) + ".json");
+            JSONArray in = new JSONObject(json).optJSONArray("metas");
+            JSONArray out = new JSONArray();
+            for (int i = 0; in != null && i < in.length(); i++) {
+                JSONObject m = in.getJSONObject(i);
+                String id = m.optString("id", m.optString("imdb_id"));
+                if (!id.startsWith("tt")) continue;
+                JSONObject o = new JSONObject().put("id", id).put("type", type)
+                        .put("name", m.optString("name")).put("poster", m.optString("poster"))
+                        .put("posterShape", "poster").put("releaseInfo", m.optString("releaseInfo"))
+                        .put("description", m.optString("description"));
+                if (!m.optString("background").isEmpty()) o.put("background", m.optString("background"));
+                if (!m.optString("logo").isEmpty()) o.put("logo", m.optString("logo"));
+                out.put(o);
+            }
+            String body = new JSONObject().put("metas", out).toString();
+            docsCache.put(key, body);
+            docsTime.put(key, System.currentTimeMillis());
+            return body;
+        } catch (Exception e) {
+            Log.w(TAG, "docs " + key + ": " + e);
+            String old = docsCache.get(key);
+            return old != null ? old : "{\"metas\":[]}";
+        }
+    }
+
+    // ---------------------------------------------------------------- Jellyfin
+
+    private static final Pattern JF_PATH = Pattern.compile("^/catalog/(movie|series)/jf-([0-9a-fA-F]+)");
+    private final java.util.Map<String, String> jfCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<String, Long> jfTime = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private volatile String jfToken;
+    private static final String JF_CLIENT = "MediaBrowser Client=\"TV Releases\", Device=\"Streamer\", "
+            + "DeviceId=\"tvhome-tvreleases\", Version=\"1.3.0\"";
+
+    /**
+     * files/jellyfin_key.txt holds either one line, an API key or access token, or two lines, user name and password.
+     * With a name and password the add-on signs in once (AuthenticateByName) and keeps the session token in memory.
+     */
+    private String jfKey() {
+        if (jfToken != null) return jfToken;
+        try {
+            if (!jfKeyFile.isFile()) return "";
+            String[] lines = read(jfKeyFile).trim().split("\\r?\\n");
+            if (lines.length < 2) return jfToken = lines[0].trim();
+            HttpURLConnection c = (HttpURLConnection) new URL(jfUrl + "/Users/AuthenticateByName").openConnection();
+            try {
+                c.setConnectTimeout(8_000);
+                c.setReadTimeout(15_000);
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/json");
+                c.setRequestProperty("Authorization", JF_CLIENT);
+                byte[] b = new JSONObject().put("Username", lines[0].trim()).put("Pw", lines[1].trim())
+                        .toString().getBytes(StandardCharsets.UTF_8);
+                c.getOutputStream().write(b);
+                if (c.getResponseCode() != 200) throw new Exception("sign-in HTTP " + c.getResponseCode());
+                try (InputStream in = c.getInputStream()) {
+                    JSONObject r = new JSONObject(new String(readAll(in), StandardCharsets.UTF_8));
+                    jfUser = r.getJSONObject("User").getString("Id");
+                    return jfToken = r.getString("AccessToken");
+                }
+            } finally {
+                c.disconnect();
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "jellyfin key: " + e);
+            return "";
+        }
+    }
+
+    private String jfGet(String path) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(jfUrl + path).openConnection();
+        try {
+            c.setConnectTimeout(8_000);
+            c.setReadTimeout(15_000);
+            c.setRequestProperty("User-Agent", UA);
+            // Jellyfin 10.11+ refuses the legacy X-Emby-* headers.
+            c.setRequestProperty("Authorization", JF_CLIENT + ", Token=\"" + jfKey() + "\"");
+            if (c.getResponseCode() == 401) jfToken = null;     // signed out: sign in again next time
+            if (c.getResponseCode() != 200) throw new Exception("HTTP " + c.getResponseCode() + " " + path);
+            try (InputStream in = c.getInputStream()) {
+                return new String(readAll(in), StandardCharsets.UTF_8);
+            }
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    /** The user the key acts for: the first enabled administrator, else the first enabled user. */
+    private String jellyfinUser() throws Exception {
+        if (jfUser != null) return jfUser;
+        try {
+            // A user's own token: /Users/Me answers; an API key has no user and needs the list.
+            jfUser = new JSONObject(jfGet("/Users/Me")).getString("Id");
+            return jfUser;
+        } catch (Exception ignored) {
+        }
+        JSONArray users = new JSONArray(jfGet("/Users"));
+        String first = null;
+        for (int i = 0; i < users.length(); i++) {
+            JSONObject u = users.getJSONObject(i);
+            JSONObject p = u.optJSONObject("Policy");
+            if (p != null && p.optBoolean("IsDisabled")) continue;
+            if (first == null) first = u.getString("Id");
+            if (p != null && p.optBoolean("IsAdministrator")) {
+                first = u.getString("Id");
+                break;
+            }
+        }
+        if (first == null) throw new Exception("no Jellyfin user");
+        jfUser = first;
+        return first;
+    }
+
+    /** The libraries, cached for JF_VIEWS_MS; null when Jellyfin is off, has no key or cannot be reached. */
+    private JSONArray jellyfinViews() {
+        if (jfUrl.isEmpty() || jfKey().isEmpty()) return null;
+        if (jfViews != null && System.currentTimeMillis() - jfViewsAt < JF_VIEWS_MS) return jfViews;
+        try {
+            JSONObject r = new JSONObject(jfGet("/Users/" + jellyfinUser() + "/Views"));
+            jfViews = r.optJSONArray("Items");
+            jfViewsAt = System.currentTimeMillis();
+        } catch (Exception e) {
+            Log.w(TAG, "jellyfin views: " + e);
+        }
+        return jfViews;
+    }
+
+    /** One page of a library: items with an IMDb id, newest added first. */
+    private String jellyfin(String type, String view, int skip) {
+        String key = type + ":" + view + ":" + skip;
+        Long at = jfTime.get(key);
+        if (at != null && System.currentTimeMillis() - at < JF_PAGE_MS) return jfCache.get(key);
+        try {
+            String json = jfGet("/Users/" + jellyfinUser() + "/Items?ParentId=" + view
+                    + "&Recursive=true&IncludeItemTypes=" + ("movie".equals(type) ? "Movie" : "Series")
+                    + "&SortBy=DateCreated,SortName&SortOrder=Descending&StartIndex=" + skip + "&Limit=" + JF_PAGE
+                    + "&Fields=ProviderIds,Overview,Genres&EnableImageTypes=Primary,Backdrop&ImageTypeLimit=1");
+            JSONArray in = new JSONObject(json).optJSONArray("Items");
+            JSONArray out = new JSONArray();
+            int noId = 0;
+            for (int i = 0; in != null && i < in.length(); i++) {
+                JSONObject m = in.getJSONObject(i);
+                JSONObject pids = m.optJSONObject("ProviderIds");
+                String imdb = pids == null ? "" : pids.optString("Imdb", pids.optString("IMDB", ""));
+                if (!imdb.startsWith("tt")) {
+                    noId++;
+                    continue;
+                }
+                String id = m.getString("Id");
+                JSONObject o = new JSONObject().put("id", imdb).put("type", type)
+                        .put("name", m.optString("Name")).put("posterShape", "poster")
+                        .put("poster", jfUrl + "/Items/" + id + "/Images/Primary?maxHeight=450&quality=85")
+                        .put("description", m.optString("Overview"));
+                if (m.has("ProductionYear")) o.put("releaseInfo", String.valueOf(m.optInt("ProductionYear")));
+                JSONArray bd = m.optJSONArray("BackdropImageTags");
+                if (bd != null && bd.length() > 0)
+                    o.put("background", jfUrl + "/Items/" + id + "/Images/Backdrop?maxWidth=1280&quality=80");
+                JSONArray g = m.optJSONArray("Genres");
+                if (g != null) o.put("genres", g);
+                out.put(o);
+            }
+            if (noId > 0) Log.i(TAG, "jellyfin " + key + ": " + noId + " items without an IMDb id skipped");
+            String body = new JSONObject().put("metas", out).toString();
+            jfCache.put(key, body);
+            jfTime.put(key, System.currentTimeMillis());
+            return body;
+        } catch (Exception e) {
+            Log.w(TAG, "jellyfin " + key + ": " + e);
+            String old = jfCache.get(key);
+            return old != null ? old : "{\"metas\":[]}";
+        }
     }
 
     // ---------------------------------------------------------------- channel
