@@ -571,6 +571,15 @@
          copy in ~/lgtv/m4p-build). The TV draws the pointer over this player's picture; a wheel press touches there,
          the wheel scrolls, and arrows/OK/Back/playback come through as keys. Needs Shizuku. See MagicPointer. -->
     <bool name="magic_pointer">true</bool>
+    <!-- A catalog add-on for Nuvio, "Nové epizódy" (TvReleasesAddon): the shows a Telegram channel announces as newly
+         released, newest first, each with its IMDb id so picking one opens that series in Nuvio. Served by the
+         launcher on http://127.0.0.1:PORT/manifest.json (install that URL in Nuvio's add-ons). Catalog only: playback
+         comes from Nuvio's other add-ons. -->
+    <bool name="tvreleases_addon">true</bool>
+    <string name="tvreleases_channel" translatable="false">TVReleases</string>
+    <!-- The film channel for the second catalog, "Nové filmy" ("🎥 Title 2026 / 🖥 Web-dl Released"). Empty = none. -->
+    <string name="movreleases_channel" translatable="false">MOVIERELEASECHANNEL1</string>
+    <integer name="tvreleases_port">7979</integer>
     <!-- idle_off_minutes: no key from the remote for this long while the screen is on (and no music app playing)
          asks "Pozeráš ešte?" and switches the TV off 2 minutes later unless a key is pressed (PowerOff). 0 = never. -->
     <integer name="idle_off_minutes">120</integer>

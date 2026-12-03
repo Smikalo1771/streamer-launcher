@@ -289,6 +289,8 @@ public class HomeKeyService extends AccessibilityService {
             magicAutoStart.start();
             DevModeKeeper.start(this);   // keeps the TV's Developer Mode (and so magic4pc) from expiring
         }
+        // tvreleases_addon: a Nuvio catalog of newly released episodes, served on 127.0.0.1 (TvReleasesAddon).
+        if (getResources().getBoolean(R.bool.tvreleases_addon)) TvReleasesAddon.start(this);
         // music_screensaver: window changes tell which app is in front, keys tell when the TV was last used.
         if (getResources().getBoolean(R.bool.music_screensaver)) {
             if (musicSaver == null) {
