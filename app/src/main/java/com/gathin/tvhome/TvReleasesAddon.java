@@ -85,6 +85,12 @@ final class TvReleasesAddon {
     private volatile long jfViewsAt;
     private static final long JF_VIEWS_MS = 10 * 60_000L, JF_PAGE_MS = 10 * 60_000L;
     private static final int JF_PAGE = 50;
+    private final File tmdbKeyFile;
+    private final java.util.Map<String, String> digCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<String, Long> digTime = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<String, String> tmdbImdb = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long DIG_MS = 3 * 3600_000L;
+    private static final int DIG_DAYS = 60, TV_DAYS = 7;
 
     static synchronized void start(Context c) {
         if (instance != null) return;
@@ -105,6 +111,7 @@ final class TvReleasesAddon {
         String u = c.getString(R.string.jellyfin_url).trim();
         jfUrl = u.endsWith("/") ? u.substring(0, u.length() - 1) : u;
         jfKeyFile = new File(dir, "jellyfin_key.txt");
+        tmdbKeyFile = new File(dir, "tmdb_key.txt");
         try {
             if (catalogFile.isFile()) {
                 catalogJson = read(catalogFile);
@@ -160,6 +167,7 @@ final class TvReleasesAddon {
             String path = req.length > 1 ? req[1] : "/";
             int q = path.indexOf('?');
             if (q >= 0) path = path.substring(0, q);
+            if (path.contains("/jf")) Log.i(TAG, "request " + path);
             int code = 200;
             String body;
             if (path.equals("/") || path.equals("/manifest.json")) {
@@ -169,14 +177,38 @@ final class TvReleasesAddon {
                 body = path.contains("skip=") && !path.contains("skip=0") ? "{\"metas\":[]}" : catalog();
             } else if (!movieChannel.isEmpty() && path.startsWith("/catalog/movie/movreleases")) {
                 body = path.contains("skip=") && !path.contains("skip=0") ? "{\"metas\":[]}" : movieCatalog();
+            } else if (path.startsWith("/catalog/movie/digital")) {
+                Matcher sk = SKIP.matcher(path);
+                body = digital("movie", sk.find() ? Integer.parseInt(sk.group(1)) : 0);
+            } else if (path.startsWith("/catalog/series/digital")) {
+                Matcher sk = SKIP.matcher(path);
+                body = digital("series", sk.find() ? Integer.parseInt(sk.group(1)) : 0);
             } else if (docs && (path.startsWith("/catalog/movie/docs") || path.startsWith("/catalog/series/docs"))) {
                 Matcher sk = SKIP.matcher(path);
                 body = docs(path.startsWith("/catalog/movie/") ? "movie" : "series", sk.find() ? sk.group(1) : "0");
+            } else if (path.startsWith("/catalog/movie/jfsearch") || path.startsWith("/catalog/series/jfsearch")) {
+                Matcher se = JF_SEARCH.matcher(path);
+                Matcher sk = SKIP.matcher(path);
+                String term = se.find() ? java.net.URLDecoder.decode(se.group(1), "UTF-8").trim() : "";
+                body = term.isEmpty() ? "{\"metas\":[]}" : jellyfin(path.startsWith("/catalog/movie/") ? "movie" : "series",
+                        null, sk.find() ? Integer.parseInt(sk.group(1)) : 0, term);
             } else if (path.startsWith("/catalog/movie/jf-") || path.startsWith("/catalog/series/jf-")) {
                 Matcher jm = JF_PATH.matcher(path);
                 Matcher sk = SKIP.matcher(path);
-                body = jm.find() ? jellyfin(jm.group(1), jm.group(2), sk.find() ? Integer.parseInt(sk.group(1)) : 0)
-                        : "{\"metas\":[]}";
+                Matcher se = JF_SEARCH.matcher(path);
+                String term = se.find() ? java.net.URLDecoder.decode(se.group(1), "UTF-8").trim() : "";
+                if (jm.find()) {
+                    // A filter set from the remote (blue button on the library's tab) narrows the library's own row.
+                    if (term.isEmpty()) term = filterFor(jm.group(2));
+                    body = jellyfin(jm.group(1), jm.group(2), sk.find() ? Integer.parseInt(sk.group(1)) : 0, term);
+                } else {
+                    body = "{\"metas\":[]}";
+                }
+            } else if (path.startsWith("/jffilter/")) {
+                // /jffilter/<library id>/<words>: a test hook for the filter the blue button sets.
+                Matcher v = Pattern.compile("^/jffilter/([0-9a-fA-F]+)/?(.*)$").matcher(path);
+                if (v.find()) setFilter(v.group(1), java.net.URLDecoder.decode(v.group(2), "UTF-8"));
+                body = "{\"ok\":true}";
             } else {
                 code = 404;
                 body = "{\"err\":\"not found\"}";
@@ -219,6 +251,14 @@ final class TvReleasesAddon {
             if (!types.toString().contains("movie")) types.put("movie");
             about += ", populárne dokumenty";
         }
+        if (!tmdbKey().isEmpty()) {
+            cats.put(new JSONObject().put("type", "movie").put("id", "digital").put("name", "Nové filmy – digitálne")
+                    .put("extra", new JSONArray().put(new JSONObject().put("name", "skip").put("isRequired", false))));
+            cats.put(new JSONObject().put("type", "series").put("id", "digital").put("name", "Nové epizódy – seriály")
+                    .put("extra", new JSONArray().put(new JSONObject().put("name", "skip").put("isRequired", false))));
+            if (!types.toString().contains("movie")) types.put("movie");
+            about += ", filmy nedávno vydané digitálne a seriály s novou epizódou (TMDB)";
+        }
         JSONArray views = jellyfinViews();
         for (int i = 0; views != null && i < views.length(); i++) {
             JSONObject v = views.getJSONObject(i);
@@ -234,10 +274,21 @@ final class TvReleasesAddon {
                     .put("name", movie ? name + " – seriály" : name).put("extra", new JSONArray(skip.toString())));
             if (!types.toString().contains("movie")) types.put("movie");
         }
-        if (views != null && views.length() > 0) about += ", knižnice Jellyfinu";
+        if (views != null && views.length() > 0) {
+            about += ", knižnice Jellyfinu";
+            // Search-only catalogs over the whole server: Nuvio's search screen (the magnifier) asks only catalogs
+            // whose search extra is required, and they never show up as rows on Home.
+            for (String t : new String[]{"movie", "series"}) {
+                cats.put(new JSONObject().put("type", t).put("id", "jfsearch")
+                        .put("name", "movie".equals(t) ? "Jellyfin – filmy" : "Jellyfin – seriály")
+                        .put("extra", new JSONArray()
+                                .put(new JSONObject().put("name", "search").put("isRequired", true))
+                                .put(new JSONObject().put("name", "skip").put("isRequired", false))));
+            }
+        }
         return new JSONObject()
                 .put("id", "sk.filip.tvreleases")
-                .put("version", "1.3.0")
+                .put("version", "1.5.1")
                 .put("name", "TV Releases")
                 .put("description", about + ". Klik otvorí seriál alebo film; prehráva sa z tvojich ostatných doplnkov.")
                 .put("resources", new JSONArray().put("catalog"))
@@ -306,8 +357,119 @@ final class TvReleasesAddon {
         }
     }
 
+    // ---------------------------------------------------------------- TMDB digital releases
+
+    /** files/tmdb_key.txt: a TMDB v3 API key (32 hex) or a v4 read access token (starts with eyJ). */
+    private String tmdbKey() {
+        try {
+            if (!tmdbKeyFile.isFile()) return "";
+            // Pick out the key itself, in case more text got pasted into the file around it.
+            Matcher m = Pattern.compile("eyJ[A-Za-z0-9._-]{40,}|\\b[0-9a-fA-F]{32}\\b").matcher(read(tmdbKeyFile));
+            return m.find() ? m.group() : "";
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private String tmdb(String path) throws Exception {
+        String key = tmdbKey();
+        boolean bearer = key.startsWith("eyJ");
+        String url = "https://api.themoviedb.org/3" + path + (bearer ? "" : (path.contains("?") ? "&" : "?") + "api_key=" + key);
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setConnectTimeout(10_000);
+            c.setReadTimeout(15_000);
+            c.setRequestProperty("User-Agent", UA);
+            c.setRequestProperty("Accept", "application/json");
+            if (bearer) c.setRequestProperty("Authorization", "Bearer " + key);
+            if (c.getResponseCode() != 200) throw new Exception("TMDB HTTP " + c.getResponseCode() + " " + path);
+            try (InputStream in = c.getInputStream()) {
+                return new String(readAll(in), StandardCharsets.UTF_8);
+            }
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    /**
+     * Movies whose US digital release (TMDB release type 4) fell in the last DIG_DAYS days, most popular first.
+     * TMDB ids are mapped to IMDb ids (external_ids, cached) so Nuvio opens them like any Cinemeta title.
+     */
+    private String digital(String type, int skip) {
+        int page = skip / 20 + 1;
+        boolean tv = type.equals("series");
+        String key = type + page;
+        Long at = digTime.get(key);
+        if (at != null && System.currentTimeMillis() - at < DIG_MS) return digCache.get(key);
+        try {
+            java.text.SimpleDateFormat df = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US);
+            long now = System.currentTimeMillis();
+            String to = df.format(new java.util.Date(now));
+            String from = df.format(new java.util.Date(now - (tv ? TV_DAYS : DIG_DAYS) * 86_400_000L));
+            // Series: shows with an episode aired in the last TV_DAYS days; talk, news, reality and soaps left out.
+            JSONArray in = new JSONObject(tmdb(tv
+                    ? "/discover/tv?language=cs-CZ&air_date.gte=" + from + "&air_date.lte=" + to
+                      + "&without_genres=10762,10763,10764,10766,10767&sort_by=popularity.desc&vote_count.gte=100"
+                      + "&watch_region=US&with_watch_monetization_types=flatrate"
+                      + "&first_air_date.gte=" + df.format(new java.util.Date(now - 8L * 365 * 86_400_000L))
+                      + "&include_adult=false&page=" + page
+                    : "/discover/movie?language=cs-CZ&region=US&with_release_type=4"
+                      + "&release_date.gte=" + from + "&release_date.lte=" + to
+                      + "&sort_by=popularity.desc&vote_count.gte=5&include_adult=false&page=" + page))
+                    .optJSONArray("results");
+            int n = in == null ? 0 : in.length();
+            String[] imdb = new String[n];
+            Thread[] th = new Thread[n];
+            for (int i = 0; i < n; i++) {
+                final int k = i;
+                final int id = in.getJSONObject(i).getInt("id");
+                th[i] = new Thread(() -> {
+                    try {
+                        String ck = (tv ? "tv" : "m") + id;
+                        String cached = tmdbImdb.get(ck);
+                        if (cached == null) {
+                            cached = new JSONObject(tmdb((tv ? "/tv/" : "/movie/") + id + "/external_ids"))
+                                    .optString("imdb_id", "");
+                            if (cached.equals("null")) cached = "";
+                            tmdbImdb.put(ck, cached);
+                        }
+                        imdb[k] = cached;
+                    } catch (Exception e) {
+                        imdb[k] = "";
+                    }
+                });
+                th[i].start();
+            }
+            for (Thread t : th) t.join(20_000);
+            JSONArray out = new JSONArray();
+            for (int i = 0; i < n; i++) {
+                if (imdb[i] == null || !imdb[i].startsWith("tt")) continue;
+                JSONObject m = in.getJSONObject(i);
+                String date = m.optString(tv ? "first_air_date" : "release_date", "");
+                JSONObject o = new JSONObject().put("id", imdb[i]).put("type", type)
+                        .put("name", m.optString(tv ? "name" : "title")).put("posterShape", "poster")
+                        .put("releaseInfo", date.length() >= 4 ? date.substring(0, 4) : "")
+                        .put("description", m.optString("overview"));
+                if (!m.optString("poster_path").isEmpty() && !m.isNull("poster_path"))
+                    o.put("poster", "https://image.tmdb.org/t/p/w500" + m.getString("poster_path"));
+                if (!m.optString("backdrop_path").isEmpty() && !m.isNull("backdrop_path"))
+                    o.put("background", "https://image.tmdb.org/t/p/w1280" + m.getString("backdrop_path"));
+                out.put(o);
+            }
+            String body = new JSONObject().put("metas", out).toString();
+            digCache.put(key, body);
+            digTime.put(key, System.currentTimeMillis());
+            return body;
+        } catch (Exception e) {
+            Log.w(TAG, "digital " + key + ": " + e);
+            String old = digCache.get(key);
+            return old != null ? old : "{\"metas\":[]}";
+        }
+    }
+
     // ---------------------------------------------------------------- Jellyfin
 
+    private static final Pattern JF_SEARCH = Pattern.compile("search=([^/&]+?)(?:\\.json|&|/|$)");
     private static final Pattern JF_PATH = Pattern.compile("^/catalog/(movie|series)/jf-([0-9a-fA-F]+)");
     private final java.util.Map<String, String> jfCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Map<String, Long> jfTime = new java.util.concurrent.ConcurrentHashMap<>();
@@ -359,8 +521,13 @@ final class TvReleasesAddon {
             c.setRequestProperty("User-Agent", UA);
             // Jellyfin 10.11+ refuses the legacy X-Emby-* headers.
             c.setRequestProperty("Authorization", JF_CLIENT + ", Token=\"" + jfKey() + "\"");
-            if (c.getResponseCode() == 401) jfToken = null;     // signed out: sign in again next time
-            if (c.getResponseCode() != 200) throw new Exception("HTTP " + c.getResponseCode() + " " + path);
+            int code = c.getResponseCode();
+            if (code == 401 || code == 403) {
+                // Signed out, or the cached user is not the one this token belongs to: sign in and look the user up again.
+                jfToken = null;
+                jfUser = null;
+            }
+            if (code != 200) throw new Exception("HTTP " + code + " " + path);
             try (InputStream in = c.getInputStream()) {
                 return new String(readAll(in), StandardCharsets.UTF_8);
             }
@@ -371,6 +538,10 @@ final class TvReleasesAddon {
 
     /** The user the key acts for: the first enabled administrator, else the first enabled user. */
     private String jellyfinUser() throws Exception {
+        if (jfUser != null) return jfUser;
+        // A name+password sign-in sets jfUser itself. Without a token (sign-in failed, server unreachable) stop
+        // here: the user list below would hand back someone else's id, and every request would then fail with 403.
+        if (jfKey().isEmpty()) throw new Exception("Jellyfin: not signed in");
         if (jfUser != null) return jfUser;
         try {
             // A user's own token: /Users/Me answers; an API key has no user and needs the list.
@@ -400,7 +571,7 @@ final class TvReleasesAddon {
         if (jfUrl.isEmpty() || jfKey().isEmpty()) return null;
         if (jfViews != null && System.currentTimeMillis() - jfViewsAt < JF_VIEWS_MS) return jfViews;
         try {
-            JSONObject r = new JSONObject(jfGet("/Users/" + jellyfinUser() + "/Views"));
+            JSONObject r = new JSONObject(jfGet("/UserViews?UserId=" + jellyfinUser()));
             jfViews = r.optJSONArray("Items");
             jfViewsAt = System.currentTimeMillis();
         } catch (Exception e) {
@@ -409,15 +580,43 @@ final class TvReleasesAddon {
         return jfViews;
     }
 
-    /** One page of a library: items with an IMDb id, newest added first. */
-    private String jellyfin(String type, String view, int skip) {
-        String key = type + ":" + view + ":" + skip;
+    /** One page of a library: items with an IMDb id, newest added first, or those matching a search term. */
+    /** Library id -> search words typed for that library's tab; each expires after JF_FILTER_MS. */
+    private static final java.util.Map<String, String> jfFilter = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Map<String, Long> jfFilterAt = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long JF_FILTER_MS = 30 * 60_000L;
+
+    static void setFilter(String view, String words) {
+        words = words == null ? "" : words.trim();
+        if (words.isEmpty()) {
+            jfFilter.remove(view);
+            jfFilterAt.remove(view);
+        } else {
+            jfFilter.put(view, words);
+            jfFilterAt.put(view, System.currentTimeMillis());
+        }
+    }
+
+    static String filterFor(String view) {
+        Long at = jfFilterAt.get(view);
+        if (at == null || System.currentTimeMillis() - at > JF_FILTER_MS) {
+            jfFilter.remove(view);
+            return "";
+        }
+        String w = jfFilter.get(view);
+        return w == null ? "" : w;
+    }
+
+    private String jellyfin(String type, String view, int skip, String term) {
+        String key = type + ":" + view + ":" + skip + ":" + term.toLowerCase(Locale.ROOT);
         Long at = jfTime.get(key);
         if (at != null && System.currentTimeMillis() - at < JF_PAGE_MS) return jfCache.get(key);
         try {
-            String json = jfGet("/Users/" + jellyfinUser() + "/Items?ParentId=" + view
-                    + "&Recursive=true&IncludeItemTypes=" + ("movie".equals(type) ? "Movie" : "Series")
-                    + "&SortBy=DateCreated,SortName&SortOrder=Descending&StartIndex=" + skip + "&Limit=" + JF_PAGE
+            String json = jfGet("/Items?UserId=" + jellyfinUser() + "&" + (view == null ? "" : "ParentId=" + view + "&")
+                    + "Recursive=true&IncludeItemTypes=" + ("movie".equals(type) ? "Movie" : "Series")
+                    + (term.isEmpty() ? "&SortBy=DateCreated,SortName&SortOrder=Descending"
+                            : "&SearchTerm=" + URLEncoder.encode(term, "UTF-8") + "&SortBy=SortName&SortOrder=Ascending")
+                    + "&StartIndex=" + skip + "&Limit=" + JF_PAGE
                     + "&Fields=ProviderIds,Overview,Genres&EnableImageTypes=Primary,Backdrop&ImageTypeLimit=1");
             JSONArray in = new JSONObject(json).optJSONArray("Items");
             JSONArray out = new JSONArray();
