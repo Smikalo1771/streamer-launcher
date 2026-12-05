@@ -91,6 +91,11 @@ final class TvReleasesAddon {
     private final java.util.Map<String, String> tmdbImdb = new java.util.concurrent.ConcurrentHashMap<>();
     private static final long DIG_MS = 3 * 3600_000L;
     private static final int DIG_DAYS = 60, TV_DAYS = 7;
+    private LocalMedia local;
+
+    Context context() {
+        return context;
+    }
 
     static synchronized void start(Context c) {
         if (instance != null) return;
@@ -112,6 +117,7 @@ final class TvReleasesAddon {
         jfUrl = u.endsWith("/") ? u.substring(0, u.length() - 1) : u;
         jfKeyFile = new File(dir, "jellyfin_key.txt");
         tmdbKeyFile = new File(dir, "tmdb_key.txt");
+        if (c.getResources().getBoolean(R.bool.local_media)) local = new LocalMedia(this, dir, port);
         try {
             if (catalogFile.isFile()) {
                 catalogJson = read(catalogFile);
@@ -161,8 +167,9 @@ final class TvReleasesAddon {
             String line = in.readLine();
             if (line == null) return;
             String[] req = line.split(" ");
+            String range = null;
             while ((line = in.readLine()) != null && !line.isEmpty()) {
-                // headers are not needed
+                if (line.regionMatches(true, 0, "Range:", 0, 6)) range = line.substring(6).trim();
             }
             String path = req.length > 1 ? req[1] : "/";
             int q = path.indexOf('?');
@@ -170,6 +177,11 @@ final class TvReleasesAddon {
             if (path.contains("/jf")) Log.i(TAG, "request " + path);
             int code = 200;
             String body;
+            if (local != null && path.startsWith("/file/")) {
+                local.serveFile(sock.getOutputStream(), req[0], path, range);
+                return;
+            }
+            String dpath = java.net.URLDecoder.decode(path, "UTF-8");
             if (path.equals("/") || path.equals("/manifest.json")) {
                 body = manifest();
             } else if (path.startsWith("/catalog/series/tvreleases")) {
@@ -204,6 +216,14 @@ final class TvReleasesAddon {
                 } else {
                     body = "{\"metas\":[]}";
                 }
+            } else if (local != null && (path.startsWith("/catalog/movie/local") || path.startsWith("/catalog/series/local"))) {
+                Matcher sk = SKIP.matcher(path);
+                body = local.catalog(path.startsWith("/catalog/movie/") ? "movie" : "series", sk.find() ? Integer.parseInt(sk.group(1)) : 0);
+            } else if (local != null && dpath.startsWith("/meta/movie/localfile:")) {
+                body = local.meta(dpath.substring("/meta/movie/".length()).replaceFirst("\\.json$", ""));
+            } else if (local != null && (dpath.startsWith("/stream/movie/") || dpath.startsWith("/stream/series/"))) {
+                String type = dpath.startsWith("/stream/movie/") ? "movie" : "series";
+                body = local.streams(type, dpath.substring(("/stream/" + type + "/").length()).replaceFirst("\\.json$", ""));
             } else if (path.startsWith("/jffilter/")) {
                 // /jffilter/<library id>/<words>: a test hook for the filter the blue button sets.
                 Matcher v = Pattern.compile("^/jffilter/([0-9a-fA-F]+)/?(.*)$").matcher(path);
@@ -219,7 +239,8 @@ final class TvReleasesAddon {
                     + "Content-Type: application/json; charset=utf-8\r\n"
                     + "Access-Control-Allow-Origin: *\r\n"
                     + "Access-Control-Allow-Headers: *\r\n"
-                    + "Cache-Control: max-age=600\r\n"
+                    + (path.startsWith("/stream/") || path.contains("/local")
+                            ? "Cache-Control: no-cache\r\n" : "Cache-Control: max-age=600\r\n")
                     + "Content-Length: " + b.length + "\r\n"
                     + "Connection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
             if (!"HEAD".equals(req[0])) out.write(b);
@@ -259,6 +280,14 @@ final class TvReleasesAddon {
             if (!types.toString().contains("movie")) types.put("movie");
             about += ", filmy nedávno vydané digitálne a seriály s novou epizódou (TMDB)";
         }
+        if (local != null) {
+            cats.put(new JSONObject().put("type", "movie").put("id", "local").put("name", "Môj disk – filmy")
+                    .put("extra", new JSONArray().put(new JSONObject().put("name", "skip").put("isRequired", false))));
+            cats.put(new JSONObject().put("type", "series").put("id", "local").put("name", "Môj disk – seriály")
+                    .put("extra", new JSONArray().put(new JSONObject().put("name", "skip").put("isRequired", false))));
+            if (!types.toString().contains("movie")) types.put("movie");
+            about += ", filmy a seriály z diskov pripojených k Streameru";
+        }
         JSONArray views = jellyfinViews();
         for (int i = 0; views != null && i < views.length(); i++) {
             JSONObject v = views.getJSONObject(i);
@@ -288,12 +317,16 @@ final class TvReleasesAddon {
         }
         return new JSONObject()
                 .put("id", "sk.filip.tvreleases")
-                .put("version", "1.5.1")
+                .put("version", "1.6.0")
                 .put("name", "TV Releases")
                 .put("description", about + ". Klik otvorí seriál alebo film; prehráva sa z tvojich ostatných doplnkov.")
-                .put("resources", new JSONArray().put("catalog"))
+                .put("resources", local == null ? new JSONArray().put("catalog") : new JSONArray().put("catalog")
+                        .put(new JSONObject().put("name", "stream").put("types", new JSONArray().put("movie").put("series"))
+                                .put("idPrefixes", new JSONArray().put("tt").put("localfile:")))
+                        .put(new JSONObject().put("name", "meta").put("types", new JSONArray().put("movie"))
+                                .put("idPrefixes", new JSONArray().put("localfile:"))))
                 .put("types", types)
-                .put("idPrefixes", new JSONArray().put("tt"))
+                .put("idPrefixes", local == null ? new JSONArray().put("tt") : new JSONArray().put("tt").put("localfile:"))
                 .put("catalogs", cats)
                 .put("behaviorHints", new JSONObject().put("configurable", false))
                 .toString();
@@ -360,7 +393,7 @@ final class TvReleasesAddon {
     // ---------------------------------------------------------------- TMDB digital releases
 
     /** files/tmdb_key.txt: a TMDB v3 API key (32 hex) or a v4 read access token (starts with eyJ). */
-    private String tmdbKey() {
+    String tmdbKey() {
         try {
             if (!tmdbKeyFile.isFile()) return "";
             // Pick out the key itself, in case more text got pasted into the file around it.
@@ -371,7 +404,7 @@ final class TvReleasesAddon {
         }
     }
 
-    private String tmdb(String path) throws Exception {
+    String tmdb(String path) throws Exception {
         String key = tmdbKey();
         boolean bearer = key.startsWith("eyJ");
         String url = "https://api.themoviedb.org/3" + path + (bearer ? "" : (path.contains("?") ? "&" : "?") + "api_key=" + key);
@@ -1030,7 +1063,7 @@ final class TvReleasesAddon {
 
     // ---------------------------------------------------------------- io
 
-    private static String get(String url) throws Exception {
+    static String get(String url) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         try {
             c.setConnectTimeout(10_000);
@@ -1053,11 +1086,11 @@ final class TvReleasesAddon {
         return out.toByteArray();
     }
 
-    private static String read(File f) throws Exception {
+    static String read(File f) throws Exception {
         return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
     }
 
-    private static void write(File f, String s) {
+    static void write(File f, String s) {
         try {
             File tmp = new File(f.getPath() + ".tmp");
             Files.write(tmp.toPath(), s.getBytes(StandardCharsets.UTF_8));

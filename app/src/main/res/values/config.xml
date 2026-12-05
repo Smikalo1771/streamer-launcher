@@ -582,6 +582,8 @@
     <integer name="tvreleases_port">7979</integer>
     <!-- Two more rows from the same add-on: Cinemeta's popular documentaries, films and series. -->
     <bool name="docs_catalogs">true</bool>
+    <!-- "Môj disk" in Nuvio: films on the USB disks (LocalMedia.java). Needs All files access (install.sh). -->
+    <bool name="local_media">true</bool>
     <!-- Jellyfin libraries as TV Releases catalogs (2026-12-03). The API key is not here: it lives in
          files/jellyfin_key.txt on the Streamer (one line). Empty URL turns the catalogs off. -->
     <string name="jellyfin_url" translatable="false">http://vod.wnet-store.eu</string>

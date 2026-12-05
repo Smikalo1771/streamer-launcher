@@ -13,6 +13,9 @@
          READ_TV_LISTINGS is granted with pm grant by build-and-install. -->
     <uses-permission android:name="android.permission.READ_TV_LISTINGS" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Môj disk (LocalMedia): read the films on the USB disks; All files access is granted by install.sh (appops). -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <!-- PlaybackAwake: keeps the screen on while a player that does not do it itself plays a film. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Needed since Android 10 to read the Wi-Fi network name for the network pill. Never requested at

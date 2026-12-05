@@ -60,6 +60,7 @@ $A shell pm grant $PKG android.permission.READ_TV_LISTINGS
 $A shell pm grant $PKG android.permission.ACCESS_FINE_LOCATION 2>/dev/null || true
 # restore_key_services: lets ServiceRepair put HomeKeyService back after a force stop (Android drops it then).
 $A shell pm grant $PKG android.permission.WRITE_SECURE_SETTINGS
+$A shell appops set $PKG MANAGE_EXTERNAL_STORAGE allow   # Môj disk: read the films on the USB disks
 $A shell cmd package compile -m speed -f $PKG >/dev/null
 
 push_scripts
