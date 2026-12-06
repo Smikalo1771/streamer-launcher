@@ -218,6 +218,8 @@ final class TvReleasesAddon {
                 } else {
                     body = "{\"metas\":[]}";
                 }
+            } else if (dpath.startsWith("/catalog/movie/sosac-") || dpath.startsWith("/catalog/series/sosac-")) {
+                body = sosac.catalog(dpath);
             } else if (local != null && (path.startsWith("/catalog/movie/local") || path.startsWith("/catalog/series/local"))) {
                 Matcher sk = SKIP.matcher(path);
                 body = local.catalog(path.startsWith("/catalog/movie/") ? "movie" : "series", sk.find() ? Integer.parseInt(sk.group(1)) : 0);
@@ -294,6 +296,7 @@ final class TvReleasesAddon {
             if (!types.toString().contains("movie")) types.put("movie");
             about += ", filmy a seriály z diskov pripojených k Streameru";
         }
+        if (sosac != null) sosac.addCatalogs(cats);
         JSONArray views = jellyfinViews();
         for (int i = 0; views != null && i < views.length(); i++) {
             JSONObject v = views.getJSONObject(i);
@@ -323,7 +326,7 @@ final class TvReleasesAddon {
         }
         return new JSONObject()
                 .put("id", "sk.filip.tvreleases")
-                .put("version", "1.7.0")
+                .put("version", "1.8.0")
                 .put("name", "HDD Smikalo")
                 .put("description", about + ". Klik otvorí seriál alebo film; prehráva sa z tvojich ostatných doplnkov.")
                 .put("resources", local == null ? new JSONArray().put("catalog") : new JSONArray().put("catalog")

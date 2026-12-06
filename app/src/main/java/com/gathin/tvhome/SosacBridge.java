@@ -207,6 +207,49 @@ final class SosacBridge {
         return c.getJSONObject("eps").optString(season + ":" + episode, null);
     }
 
+    // ---------------------------------------------------------------- catalogs needing a choice
+
+    private static final String[] DUBS = {"SLOVENSKÝ", "ČESKÝ", "ANGLICKÝ", "ČÍNSKÝ", "NĚMECKÝ", "ŘECKÝ", "ŠPANĚLSKÝ",
+            "FINSKÝ", "FRANCOUZSKÝ", "CHORVATSKÝ", "INDSKÝ", "ITALSKÝ", "JAPONSKÝ", "KOREJSKÝ", "NIZOZEMSKÝ", "NORSKÝ",
+            "POLSKÝ", "PORTUGALSKÝ", "RUSKÝ", "TURECKÝ", "VIETNAMSKÝ"};
+
+    /**
+     * Sosáč's "by dubbing" and "A–Z" lists need a language or a letter, which Nuvio's home screen never sends, so their
+     * rows stay empty. These copies make the choice optional (Slovak dubbing, letter A by default); the full list's
+     * filter still picks any other.
+     */
+    void addCatalogs(JSONArray cats) throws Exception {
+        if (!enabled()) return;
+        JSONArray dubs = new JSONArray(), letters = new JSONArray();
+        for (String d : DUBS) dubs.put(d);
+        for (char ch = 'a'; ch <= 'z'; ch++) letters.put(String.valueOf(ch));
+        String[][] defs = {{"movie", "sosac-dub", "Sosáč – filmy podľa dabingu"}, {"series", "sosac-dub", "Sosáč – seriály podľa dabingu"},
+                {"movie", "sosac-az", "Sosáč – filmy od A po Z"}, {"series", "sosac-az", "Sosáč – seriály od A po Z"}};
+        for (String[] d : defs) {
+            cats.put(new JSONObject().put("type", d[0]).put("id", d[1]).put("name", d[2])
+                    .put("genres", d[1].equals("sosac-dub") ? dubs : letters)
+                    .put("extra", new JSONArray()
+                            .put(new JSONObject().put("name", "genre").put("isRequired", false)
+                                    .put("options", d[1].equals("sosac-dub") ? dubs : letters))
+                            .put(new JSONObject().put("name", "skip").put("isRequired", false))));
+        }
+    }
+
+    /** /catalog/<type>/sosac-dub|sosac-az[/genre=…][/skip=…].json, decoded. */
+    String catalog(String path) throws Exception {
+        String[] b = base();
+        if (b == null) return "{\"metas\":[]}";
+        boolean movie = path.startsWith("/catalog/movie/");
+        boolean dub = path.contains("/sosac-dub");
+        Matcher g = Pattern.compile("genre=([^/&]+?)(?:&|/|\\.json|$)").matcher(path);
+        Matcher s = Pattern.compile("skip=(\\d+)").matcher(path);
+        String genre = g.find() ? g.group(1) : (dub ? "SLOVENSKÝ" : "a");
+        String id = "sosac2-" + (movie ? "movies" : "series") + (dub ? "-by-dubbing" : "-a-z");
+        String url = b[0] + "/catalog/" + (movie ? "movie" : "series") + "/" + id + "/genre=" + enc(genre)
+                + (s.find() && !s.group(1).equals("0") ? "&skip=" + s.group(1) : "") + ".json" + b[1];
+        return TvReleasesAddon.get(url);
+    }
+
     private static String lang(String entry) {
         int i = entry.indexOf('|');
         return i < 0 ? "" : entry.substring(i + 1);
