@@ -317,8 +317,8 @@ final class TvReleasesAddon {
         }
         return new JSONObject()
                 .put("id", "sk.filip.tvreleases")
-                .put("version", "1.6.0")
-                .put("name", "TV Releases")
+                .put("version", "1.7.0")
+                .put("name", "HDD Smikalo")
                 .put("description", about + ". Klik otvorí seriál alebo film; prehráva sa z tvojich ostatných doplnkov.")
                 .put("resources", local == null ? new JSONArray().put("catalog") : new JSONArray().put("catalog")
                         .put(new JSONObject().put("name", "stream").put("types", new JSONArray().put("movie").put("series"))
