@@ -1,0 +1,205 @@
+package com.gathin.tvhome;
+
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.net.URLEncoder;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Sosáč streams on every film and episode page in Nuvio (2026-12-06).
+ *
+ * The SosacTV2 add-on only knows its own ids ("sosac2_36309:movies"), so Nuvio, which asks every add-on by IMDb id
+ * ("tt12042730"), always gets an empty list from it. This looks the IMDb title up in Sosáč's own search (by its
+ * original name, then its Czech name from TMDB), keeps the entries with the same name and year, and returns their
+ * streams, labelled with Sosáč's language tag ("CZ", "EN + CZ titulky"). For an episode it finds the show's episode
+ * in Sosáč's episode list first.
+ *
+ * The user's Sosáč add-on address (with its userId) is read from files/sosac_url.txt on the TV, never committed.
+ */
+final class SosacBridge {
+
+    private static final String TAG = "SosacBridge";
+    private static final String CINEMETA = "https://v3-cinemeta.strem.io";
+    /** "Spasitel - (Project Hail Mary) - EN, EN + CZ titulky, CZ - (2026)" or "Stranger Things - CZ - (2016)". */
+    private static final Pattern NAME = Pattern.compile("^(.*?)(?: - \\((.+?)\\))?(?: - (.+?))? - \\((\\d{4})\\)\\s*$");
+
+    private final TvReleasesAddon addon;
+    private final File urlFile, cacheFile;
+    private JSONObject cache;                         // "movie|tt123" -> ["sosac2_1:movies", ...] (+ "at")
+
+    SosacBridge(TvReleasesAddon addon, File dir) {
+        this.addon = addon;
+        urlFile = new File(dir, "sosac_url.txt");
+        cacheFile = new File(dir, "sosac_ids.json");
+        try {
+            cache = cacheFile.isFile() ? new JSONObject(TvReleasesAddon.read(cacheFile)) : new JSONObject();
+        } catch (Exception e) {
+            cache = new JSONObject();
+        }
+    }
+
+    /** The add-on's base and its query: "https://stremio.sosac.tv/cs", "?userId=…"; null when not set up. */
+    private String[] base() {
+        try {
+            if (!urlFile.isFile()) return null;
+            String u = TvReleasesAddon.read(urlFile).trim().replace("/manifest.json", "");
+            int q = u.indexOf('?');
+            String b = q < 0 ? u : u.substring(0, q), query = q < 0 ? "" : u.substring(q);
+            while (b.endsWith("/")) b = b.substring(0, b.length() - 1);
+            return b.startsWith("http") ? new String[]{b, query} : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    boolean enabled() {
+        return base() != null;
+    }
+
+    /** Streams for "tt123" (film) or "tt123:1:2" (episode), added to out. */
+    void streams(String type, String id, JSONArray out) {
+        String[] b = base();
+        if (b == null || !id.startsWith("tt")) return;
+        try {
+            String[] p = id.split(":");
+            boolean series = type.equals("series");
+            if (series && p.length < 3) return;
+            List<String> entries = entries(b, series ? "series" : "movie", p[0]);
+            for (String e : entries) {
+                String sid = e;
+                String eid = e.replaceFirst("\\|.*$", "");
+                if (series) {
+                    sid = episode(b, eid, Integer.parseInt(p[1]), Integer.parseInt(p[2]));
+                    if (sid == null) continue;
+                } else {
+                    sid = eid;
+                }
+                JSONArray ss = new JSONObject(TvReleasesAddon.get(b[0] + "/stream/" + type + "/" + enc(sid) + ".json" + b[1]))
+                        .optJSONArray("streams");
+                for (int i = 0; ss != null && i < ss.length(); i++) {
+                    JSONObject s = ss.getJSONObject(i);
+                    String title = s.optString("title", s.optString("quality"));
+                    out.put(new JSONObject()
+                            .put("name", "🍿 Sosáč\n" + s.optString("quality", ""))
+                            .put("title", title)
+                            .put("url", s.getString("url"))
+                            .put("behaviorHints", new JSONObject().put("bingeGroup", "sosac-" + s.optString("quality"))
+                                    .put("notWebReady", false)));
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "streams " + id + ": " + e.getMessage());
+        }
+    }
+
+    /** The Sosáč entries of a title, "sosac2_1:movies|EN + CZ titulky", from the cache or a fresh search. */
+    private List<String> entries(String[] b, String type, String imdb) throws Exception {
+        String k = type + "|" + imdb;
+        JSONObject c = cache.optJSONObject(k);
+        long ttl = c != null && c.optJSONArray("ids").length() == 0 ? 24 * 3600_000L : 30L * 24 * 3600_000L;
+        if (c == null || System.currentTimeMillis() - c.optLong("at") > ttl) {
+            JSONArray ids = new JSONArray();
+            for (String s : find(b, type, imdb)) ids.put(s);
+            c = new JSONObject().put("ids", ids).put("at", System.currentTimeMillis());
+            cache.put(k, c);
+            TvReleasesAddon.write(cacheFile, cache.toString());
+            Log.i(TAG, imdb + " -> " + ids);
+        }
+        List<String> out = new ArrayList<>();
+        JSONArray ids = c.getJSONArray("ids");
+        for (int i = 0; i < ids.length(); i++) out.add(ids.getString(i));
+        return out;
+    }
+
+    private List<String> find(String[] b, String type, String imdb) throws Exception {
+        JSONObject meta = new JSONObject(TvReleasesAddon.get(CINEMETA + "/meta/" + type + "/" + imdb + ".json")).optJSONObject("meta");
+        Set<String> names = new LinkedHashSet<>();
+        int year = 0;
+        if (meta != null) {
+            names.add(meta.optString("name"));
+            Matcher y = Pattern.compile("(\\d{4})").matcher(meta.optString("releaseInfo") + " " + meta.optString("year"));
+            if (y.find()) year = Integer.parseInt(y.group(1));
+        }
+        // The Czech name, for films known here by it alone.
+        if (!addon.tmdbKey().isEmpty()) {
+            try {
+                JSONObject f = new JSONObject(addon.tmdb("/find/" + imdb + "?external_source=imdb_id&language=cs-CZ"));
+                JSONArray r = f.optJSONArray(type.equals("series") ? "tv_results" : "movie_results");
+                if (r != null && r.length() > 0) {
+                    JSONObject t = r.getJSONObject(0);
+                    names.add(t.optString(type.equals("series") ? "name" : "title"));
+                    names.add(t.optString(type.equals("series") ? "original_name" : "original_title"));
+                    String d = t.optString(type.equals("series") ? "first_air_date" : "release_date");
+                    if (year == 0 && d.length() >= 4) year = Integer.parseInt(d.substring(0, 4));
+                }
+            } catch (Exception e) {
+                // Cinemeta's name only
+            }
+        }
+        names.remove("");
+        Set<String> wanted = new LinkedHashSet<>();
+        for (String n : names) wanted.add(LocalMedia.fold(n));
+        List<String> out = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        String cat = type.equals("series") ? "sosac2-series-search" : "sosac2-movies-search";
+        for (String n : names) {
+            JSONArray metas = new JSONObject(TvReleasesAddon.get(b[0] + "/catalog/" + type + "/" + cat + "/search="
+                    + enc(n) + ".json" + b[1])).optJSONArray("metas");
+            for (int i = 0; metas != null && i < metas.length(); i++) {
+                JSONObject m = metas.getJSONObject(i);
+                Matcher nm = NAME.matcher(m.optString("name"));
+                if (!nm.find() || seen.contains(m.getString("id"))) continue;
+                int y = Integer.parseInt(nm.group(4));
+                if (year != 0 && Math.abs(y - year) > 1) continue;
+                boolean same = false;
+                for (String cand : new String[]{nm.group(1), nm.group(2)}) {
+                    if (cand == null) continue;
+                    String f = LocalMedia.fold(cand);
+                    for (String w : wanted) if (TvReleasesAddon.similar(w, f)) same = true;
+                }
+                if (!same) continue;
+                seen.add(m.getString("id"));
+                out.add(m.getString("id") + "|" + (nm.group(3) != null ? nm.group(3) : ""));
+            }
+            if (!out.isEmpty()) break;
+        }
+        return out;
+    }
+
+    /** Sosáč's own id of an episode ("sosac2_21:1:1") from its show's episode list. */
+    private String episode(String[] b, String show, int season, int episode) throws Exception {
+        String k = "ep|" + show;
+        JSONObject c = cache.optJSONObject(k);
+        if (c == null || System.currentTimeMillis() - c.optLong("at") > 12 * 3600_000L) {
+            JSONObject meta = new JSONObject(TvReleasesAddon.get(b[0] + "/meta/series/" + enc(show) + ".json" + b[1]))
+                    .optJSONObject("meta");
+            JSONObject eps = new JSONObject();
+            JSONArray v = meta != null ? meta.optJSONArray("videos") : null;
+            for (int i = 0; v != null && i < v.length(); i++) {
+                JSONObject e = v.getJSONObject(i);
+                eps.put(e.optInt("season") + ":" + e.optInt("episode"), e.getString("id"));
+            }
+            c = new JSONObject().put("eps", eps).put("at", System.currentTimeMillis());
+            cache.put(k, c);
+        }
+        return c.getJSONObject("eps").optString(season + ":" + episode, null);
+    }
+
+    private static String lang(String entry) {
+        int i = entry.indexOf('|');
+        return i < 0 ? "" : entry.substring(i + 1);
+    }
+
+    private static String enc(String s) throws Exception {
+        return URLEncoder.encode(s, "UTF-8").replace("+", "%20").replace("%3A", ":");
+    }
+}

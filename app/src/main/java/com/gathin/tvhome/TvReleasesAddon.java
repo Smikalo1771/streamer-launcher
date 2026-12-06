@@ -92,6 +92,7 @@ final class TvReleasesAddon {
     private static final long DIG_MS = 3 * 3600_000L;
     private static final int DIG_DAYS = 60, TV_DAYS = 7;
     private LocalMedia local;
+    private SosacBridge sosac;
 
     Context context() {
         return context;
@@ -118,6 +119,7 @@ final class TvReleasesAddon {
         jfKeyFile = new File(dir, "jellyfin_key.txt");
         tmdbKeyFile = new File(dir, "tmdb_key.txt");
         if (c.getResources().getBoolean(R.bool.local_media)) local = new LocalMedia(this, dir, port);
+        sosac = new SosacBridge(this, dir);
         try {
             if (catalogFile.isFile()) {
                 catalogJson = read(catalogFile);
@@ -221,9 +223,13 @@ final class TvReleasesAddon {
                 body = local.catalog(path.startsWith("/catalog/movie/") ? "movie" : "series", sk.find() ? Integer.parseInt(sk.group(1)) : 0);
             } else if (local != null && dpath.startsWith("/meta/movie/localfile:")) {
                 body = local.meta(dpath.substring("/meta/movie/".length()).replaceFirst("\\.json$", ""));
-            } else if (local != null && (dpath.startsWith("/stream/movie/") || dpath.startsWith("/stream/series/"))) {
+            } else if (dpath.startsWith("/stream/movie/") || dpath.startsWith("/stream/series/")) {
                 String type = dpath.startsWith("/stream/movie/") ? "movie" : "series";
-                body = local.streams(type, dpath.substring(("/stream/" + type + "/").length()).replaceFirst("\\.json$", ""));
+                String sid = dpath.substring(("/stream/" + type + "/").length()).replaceFirst("\\.json$", "");
+                JSONObject r = local != null ? new JSONObject(local.streams(type, sid))
+                        : new JSONObject().put("streams", new JSONArray());
+                sosac.streams(type, sid, r.getJSONArray("streams"));
+                body = r.toString();
             } else if (path.startsWith("/jffilter/")) {
                 // /jffilter/<library id>/<words>: a test hook for the filter the blue button sets.
                 Matcher v = Pattern.compile("^/jffilter/([0-9a-fA-F]+)/?(.*)$").matcher(path);
