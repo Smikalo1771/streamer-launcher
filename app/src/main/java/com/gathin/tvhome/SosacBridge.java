@@ -151,7 +151,13 @@ final class SosacBridge {
         List<String> out = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
         String cat = type.equals("series") ? "sosac2-series-search" : "sosac2-movies-search";
-        for (String n : names) {
+        // Sosáč's search finds nothing with punctuation in it ("Predator: Badlands"), so it gets plain words; the part
+        // before a colon is tried last.
+        Set<String> queries = new LinkedHashSet<>();
+        for (String n : names) queries.add(n.replaceAll("[:\\-–—,.!?'’&/]", " ").replaceAll("\\s+", " ").trim());
+        for (String n : names) if (n.contains(":")) queries.add(n.substring(0, n.indexOf(':')).trim());
+        queries.remove("");
+        for (String n : queries) {
             JSONArray metas = new JSONObject(TvReleasesAddon.get(b[0] + "/catalog/" + type + "/" + cat + "/search="
                     + enc(n) + ".json" + b[1])).optJSONArray("metas");
             for (int i = 0; metas != null && i < metas.length(); i++) {
@@ -161,7 +167,14 @@ final class SosacBridge {
                 int y = Integer.parseInt(nm.group(4));
                 if (year != 0 && Math.abs(y - year) > 1) continue;
                 boolean same = false;
-                for (String cand : new String[]{nm.group(1), nm.group(2)}) {
+                // Names with " - " of their own ("Mission: Impossible - Poslední zúčtování - (Mission: Impossible -
+                // The Final Reckoning) - EN, CZ - (2025)"): the Czech name up to " - (", the original in its brackets.
+                String full = m.optString("name");
+                int br = full.indexOf(" - (");
+                Matcher orig = Pattern.compile(" - \\((.+)\\) - ").matcher(full);
+                String cz = br > 0 ? full.substring(0, br) : null;
+                String on = orig.find() ? orig.group(1) : null;
+                for (String cand : new String[]{nm.group(1), nm.group(2), cz, on}) {
                     if (cand == null) continue;
                     String f = LocalMedia.fold(cand);
                     for (String w : wanted) if (TvReleasesAddon.similar(w, f)) same = true;
