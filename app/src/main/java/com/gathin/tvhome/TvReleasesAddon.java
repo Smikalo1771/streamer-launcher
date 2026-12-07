@@ -133,6 +133,30 @@ final class TvReleasesAddon {
         } catch (Exception e) {
             ids = new JSONObject();
         }
+        keepFresh();
+    }
+
+    /**
+     * Both channel lists are refreshed every REFRESH_MS on their own (2026-12-07), not only when Nuvio asks: before,
+     * a list went stale while nobody looked, and the first look still got the old one.
+     */
+    private void keepFresh() {
+        Thread t = new Thread(() -> {
+            while (true) {
+                try {
+                    Thread.sleep(60_000);
+                    long now = System.currentTimeMillis();
+                    if (now - builtAt > REFRESH_MS && !refreshing) refresh();
+                    if (!movieChannel.isEmpty() && now - movieBuiltAt > REFRESH_MS && !movieRefreshing) refreshMovies();
+                } catch (InterruptedException e) {
+                    return;
+                } catch (Throwable e) {
+                    Log.w(TAG, "keepFresh: " + e);
+                }
+            }
+        }, "tvr-keepfresh");
+        t.setDaemon(true);
+        t.start();
     }
 
     // ---------------------------------------------------------------- HTTP
@@ -247,7 +271,7 @@ final class TvReleasesAddon {
                     + "Content-Type: application/json; charset=utf-8\r\n"
                     + "Access-Control-Allow-Origin: *\r\n"
                     + "Access-Control-Allow-Headers: *\r\n"
-                    + (path.startsWith("/stream/") || path.contains("/local")
+                    + (path.startsWith("/stream/") || path.contains("/local") || path.contains("releases")
                             ? "Cache-Control: no-cache\r\n" : "Cache-Control: max-age=600\r\n")
                     + "Content-Length: " + b.length + "\r\n"
                     + "Connection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
@@ -347,9 +371,15 @@ final class TvReleasesAddon {
         if (catalogJson == null) {
             refresh();
         } else if (stale && !refreshing) {
+            // Wait a little for the new list, so Nuvio's home screen shows it now and not on its next visit.
             Thread t = new Thread(this::refresh, "tvr-refresh");
             t.setDaemon(true);
             t.start();
+            try {
+                t.join(10_000);
+            } catch (InterruptedException ignored) {
+                // the old list then
+            }
         }
         return catalogJson != null ? catalogJson : "{\"metas\":[]}";
     }
@@ -362,6 +392,11 @@ final class TvReleasesAddon {
             Thread t = new Thread(this::refreshMovies, "tvr-movies");
             t.setDaemon(true);
             t.start();
+            try {
+                t.join(10_000);
+            } catch (InterruptedException ignored) {
+                // the old list then
+            }
         }
         return movieJson != null ? movieJson : "{\"metas\":[]}";
     }
