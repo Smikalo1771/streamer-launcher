@@ -82,6 +82,10 @@ final class GtvHome {
     /** config.xml hidden_apps (top_bar_apps included): never a round app either. */
     private final Set<String> configHidden;
     private final List<String> dockApps;
+    /** config.json library_apps: phone apps (no TV entry point) shown in the apps row too. */
+    private final Set<String> libraryApps;
+    /** Packages in the row through their phone (LAUNCHER) entry point, opened with that intent. */
+    private final Set<String> phonePkgs = new HashSet<>();
 
     private RowPrefs prefs;
     /** The apps row as shown, in order. */
@@ -157,6 +161,7 @@ final class GtvHome {
         programsPerRow = cfg.gtvProgramsPerRow;
         configHidden = new HashSet<>(cfg.hiddenApps);
         dockApps = cfg.dockApps;
+        libraryApps = new HashSet<>(cfg.libraryApps);
         prefs = RowPrefs.load(RowPrefs.file(activity));
         cardPool.setMaxRecycledViews(0, 24);
 
@@ -491,6 +496,21 @@ final class GtvHome {
             stillThere.put(key, app);
             next.add(app);
         }
+        phonePkgs.clear();
+        if (!libraryApps.isEmpty()) {
+            for (ResolveInfo r : pm.queryIntentActivities(
+                    new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
+                String pkg = r.activityInfo.packageName;
+                if (!libraryApps.contains(pkg) || pkg.equals(own) || configHidden.contains(pkg)
+                        || prefs.isAppHidden(pkg) || !seen.add(pkg)) continue;
+                String key = pkg + "/" + r.activityInfo.name + "|" + r.activityInfo.applicationInfo.sourceDir;
+                App app = known.get(key);
+                if (app == null) app = new App(r, r.loadLabel(pm), key);
+                stillThere.put(key, app);
+                next.add(app);
+                phonePkgs.add(pkg);
+            }
+        }
         known.clear();
         known.putAll(stillThere);
         Collections.sort(next, (a, b) -> {
@@ -552,7 +572,7 @@ final class GtvHome {
     private void launchApp(App app) {
         // The same leanback intent the stock launcher sends, so a running app resumes instead of restarting.
         activity.open(new Intent(Intent.ACTION_MAIN)
-                .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
+                .addCategory(phonePkgs.contains(app.pkg) ? Intent.CATEGORY_LAUNCHER : Intent.CATEGORY_LEANBACK_LAUNCHER)
                 .setComponent(app.component)
                 .addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
     }
