@@ -218,6 +218,13 @@
         <item>com.example.iptvplayer:0</item>
     </string-array>
 
+    <!-- magic_pointer: phone apps that ignore D-pad Up/Down for scrolling; over them a wheel notch is a short touch
+         drag at the pointer instead of an arrow key. -->
+    <string-array name="pointer_scroll_apps" translatable="false">
+        <item>org.telegram.messenger.web</item>
+        <item>org.telegram.messenger</item>
+    </string-array>
+
     <!-- magic_pointer: on-screen button rows of apps whose buttons ignore taps and follow only Left/Right and OK,
          as "package|x,y,r;x,y,r;..." with each button's disc centre and radius (screen pixels, 1920 wide) in
          Left/Right order. A press on one reads which disc is lit off the screen, walks there with Left/Right and

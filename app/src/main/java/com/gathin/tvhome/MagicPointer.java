@@ -112,6 +112,11 @@ final class MagicPointer {
     private final java.util.concurrent.atomic.AtomicBoolean walking = new java.util.concurrent.atomic.AtomicBoolean();
     /** pointer_ok_zones: package -> x right of which a press is OK, not a touch. */
     private final java.util.Map<String, Integer> okZones = new java.util.HashMap<>();
+    /** pointer_scroll_apps: a wheel notch over these is a touch drag, not an arrow key. */
+    private final java.util.Set<String> scrollApps = new java.util.HashSet<>();
+    /** Wheel drags run here one after another, off the socket thread. */
+    private final java.util.concurrent.ExecutorService dragger = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private static final int DRAG_PX = 260;
 
     MagicPointer(Context context) {
         this.context = context.getApplicationContext();
@@ -131,6 +136,7 @@ final class MagicPointer {
                 // a malformed entry is skipped
             }
         }
+        for (String pkg : this.context.getResources().getStringArray(R.array.pointer_scroll_apps)) scrollApps.add(pkg.trim());
         for (String entry : this.context.getResources().getStringArray(R.array.pointer_ok_zones)) {
             int colon = entry.lastIndexOf(':');
             if (colon <= 0) continue;
@@ -344,7 +350,14 @@ final class MagicPointer {
         int delta = w.optInt("delta");
         if (delta == 0) return;
         // The wheel message carries the pointer in the same space as a press; the sensor stream may not.
-        startNavigating(mapX(w.optInt("x", (int) lastX)), mapY(w.optInt("y", (int) lastY)));
+        float wx = mapX(w.optInt("x", (int) lastX)), wy = mapY(w.optInt("y", (int) lastY));
+        PointerClick c = clicker;
+        if (!touching && c != null && !scrollApps.isEmpty() && scrollApps.contains(c.appAt(wx, wy))) {
+            boolean up = delta > 0;
+            dragger.execute(() -> wheelDrag(wx, wy, up));
+            return;
+        }
+        startNavigating(wx, wy);
         int code = delta > 0 ? KeyEvent.KEYCODE_DPAD_UP : KeyEvent.KEYCODE_DPAD_DOWN;
         long now = SystemClock.uptimeMillis();
         // KeyboardSwitch must not take this arrow for an arrow key: it skips arrows whose event time it is told here.
@@ -540,6 +553,34 @@ final class MagicPointer {
 
     private float mapY(int y) {
         return Math.max(0, Math.min(screenH - 1, y * screenH / TV_H));
+    }
+
+    /** A slow touch drag of DRAG_PX at (x, y) that stops before lifting, so the list scrolls without a fling. */
+    private void wheelDrag(float x, float y, boolean up) {
+        float dy = up ? DRAG_PX : -DRAG_PX;
+        float y0 = Math.max(120, Math.min(screenH - 120, y));
+        if (y0 + dy < 60) y0 = 60 - dy;
+        if (y0 + dy > screenH - 60) y0 = screenH - 60 - dy;
+        long down = SystemClock.uptimeMillis();
+        drag(down, MotionEvent.ACTION_DOWN, x, y0);
+        try {
+            for (int i = 1; i <= 8; i++) {
+                Thread.sleep(12);
+                drag(down, MotionEvent.ACTION_MOVE, x, y0 + dy * i / 8);
+            }
+            Thread.sleep(60);
+            drag(down, MotionEvent.ACTION_MOVE, x, y0 + dy);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+        drag(down, MotionEvent.ACTION_UP, x, y0 + dy);
+    }
+
+    private void drag(long downTime, int action, float x, float y) {
+        MotionEvent e = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0);
+        e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        injectEvent(e);
+        e.recycle();
     }
 
     private void touch(int action, float x, float y) {
