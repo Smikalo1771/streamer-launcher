@@ -161,11 +161,15 @@ final class TvReleasesAddon {
 
     // ---------------------------------------------------------------- HTTP
 
+    /** Host header of the request being served, so stream URLs point back the way the client came (LAN or loopback). */
+    static final ThreadLocal<String> REQ_HOST = new ThreadLocal<>();
+
     private void listen() {
         Thread t = new Thread(() -> {
             while (true) {
-                try (ServerSocket server = new ServerSocket(port, 16, InetAddress.getByName("127.0.0.1"))) {
-                    Log.i(TAG, "listening on 127.0.0.1:" + port);
+                // All interfaces: the Zidoo in the bedroom uses this add-on too, over the LAN (http://<streamer-ip>:PORT).
+                try (ServerSocket server = new ServerSocket(port, 16, InetAddress.getByName("0.0.0.0"))) {
+                    Log.i(TAG, "listening on 0.0.0.0:" + port);
                     while (true) {
                         Socket s = server.accept();
                         Thread h = new Thread(() -> serve(s), "tvr-req");
@@ -196,6 +200,7 @@ final class TvReleasesAddon {
             String range = null;
             while ((line = in.readLine()) != null && !line.isEmpty()) {
                 if (line.regionMatches(true, 0, "Range:", 0, 6)) range = line.substring(6).trim();
+                else if (line.regionMatches(true, 0, "Host:", 0, 5)) REQ_HOST.set(line.substring(5).trim());
             }
             String path = req.length > 1 ? req[1] : "/";
             int q = path.indexOf('?');

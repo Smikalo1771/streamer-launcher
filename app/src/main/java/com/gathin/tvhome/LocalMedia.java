@@ -575,7 +575,9 @@ final class LocalMedia {
     }
 
     private String url(Src f) throws Exception {
-        return "http://127.0.0.1:" + port + "/file/" + f.key() + "/" + URLEncoder.encode(f.name, "UTF-8").replace("+", "%20");
+        String host = TvReleasesAddon.REQ_HOST.get();
+        if (host == null || host.isEmpty()) host = "127.0.0.1:" + port;
+        return "http://" + host + "/file/" + f.key() + "/" + URLEncoder.encode(f.name, "UTF-8").replace("+", "%20");
     }
 
     private static int parse(String s) {
