@@ -216,7 +216,8 @@ Launcher (`TvGuard`, spúšťa ho `HomeKeyService` aj domovská obrazovka) zavol
   Len pri zapnutej obrazovke;
 - raz po každom štarte pošle cez HDMI-CEC „One Touch Play“ (`cmd hdmi_control onetouchplay`), takže TV sa sama
   prepne na vstup prehrávača. Sám to po štarte nerobí. Štart, pre ktorý už prepol, si pamätá
-  v `/data/local/tmp/hdmi.boot` (`boot_id`). Keď prehrávač spí alebo odoslanie zlyhá, skúsi to pri ďalšom behu;
+  v `/data/local/tmp/hdmi.boot` (`boot_id`). Skúsi to len raz a len do 5 minút po štarte, aj keď TV neodpovie
+  „Success“. Opakovanie by TV každých 10 minút prepínalo z iného vstupu (napr. zo satelitu);
 - spustí `castwatch.sh`, ktorý opraví casting, keď prijímač beží bez kľúčov. Pamätá si opravený prijímač
   v `/data/local/tmp/castwatch.pid` (PID a `boot_id`). Keď sa PID alebo štart TV zmení, opravu zopakuje (trvá
   asi 11 s, casting je vtedy na chvíľu nedostupný). Po štarte TV je casting v poriadku asi o minútu.

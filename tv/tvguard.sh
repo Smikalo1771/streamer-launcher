@@ -67,11 +67,15 @@ case "$list" in
 esac
 
 # HDMI: after boot the Streamer does not claim the TV's input by itself. Once per boot, while it is awake, send
-# One Touch Play so the TV switches to its HDMI input. Retried on the next run when it was asleep or the send failed.
-if [ "$(cat $D/hdmi.boot 2>/dev/null)" != "$B" ] && awake \
-    && cmd hdmi_control onetouchplay 2>/dev/null | grep -q Success; then
+# One Touch Play so the TV switches to its HDMI input. One try only, noted before it is sent, and only in the first
+# 5 min after boot: the TV does switch, but the command often does not answer "Success" (magic4pc takes over the
+# input), and retrying on that pulled the TV away from the sat box every 10 min (2026-12-13).
+if [ "$(cat $D/hdmi.boot 2>/dev/null)" != "$B" ] && awake; then
   echo "$B" > $D/hdmi.boot
-  log "hdmi: One Touch Play sent, TV switched to this input"
+  if [ "$(cut -d. -f1 /proc/uptime)" -lt 300 ]; then
+    r=$(cmd hdmi_control onetouchplay 2>&1 | tr '\n' ' ')
+    log "hdmi: One Touch Play sent once for this boot ($r)"
+  fi
 fi
 
 # Cast: reload the receiver's device-auth keys after boot or a receiver restart (castwatch.sh).
