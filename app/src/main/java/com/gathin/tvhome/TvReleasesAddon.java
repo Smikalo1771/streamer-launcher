@@ -93,6 +93,7 @@ final class TvReleasesAddon {
     private static final int DIG_DAYS = 60, TV_DAYS = 7;
     private LocalMedia local;
     private SosacBridge sosac;
+    private SubMakerSk submaker;
 
     Context context() {
         return context;
@@ -120,6 +121,7 @@ final class TvReleasesAddon {
         tmdbKeyFile = new File(dir, "tmdb_key.txt");
         if (c.getResources().getBoolean(R.bool.local_media)) local = new LocalMedia(this, dir, port);
         sosac = new SosacBridge(this, dir);
+        submaker = new SubMakerSk(c, dir);
         try {
             if (catalogFile.isFile()) {
                 catalogJson = read(catalogFile);
@@ -208,12 +210,27 @@ final class TvReleasesAddon {
             if (path.contains("/jf")) Log.i(TAG, "request " + path);
             int code = 200;
             String body;
+            String ctype = "application/json; charset=utf-8";
             if (local != null && path.startsWith("/file/")) {
                 local.serveFile(sock.getOutputStream(), req[0], path, range);
                 return;
             }
             String dpath = java.net.URLDecoder.decode(path, "UTF-8");
-            if (path.equals("/") || path.equals("/manifest.json")) {
+            String[] sm = null;
+            if (submaker != null && (path.equals(SubMakerSk.PREFIX) || path.startsWith(SubMakerSk.PREFIX + "/"))) {
+                try {
+                    sm = submaker.serve(req[1]);
+                } catch (Exception e) {
+                    Log.w(TAG, "submaker: " + e.getClass().getSimpleName());
+                }
+            }
+            if (sm != null) {
+                ctype = sm[0];
+                body = sm[1];
+            } else if (path.startsWith(SubMakerSk.PREFIX + "/")) {
+                code = 404;
+                body = "{\"err\":\"submaker\"}";
+            } else if (path.equals("/") || path.equals("/manifest.json")) {
                 body = manifest();
             } else if (path.startsWith("/catalog/series/tvreleases")) {
                 // Nuvio pages with /skip=N: everything fits on the first page.
@@ -273,10 +290,10 @@ final class TvReleasesAddon {
             byte[] b = body.getBytes(StandardCharsets.UTF_8);
             OutputStream out = sock.getOutputStream();
             out.write(("HTTP/1.1 " + code + (code == 200 ? " OK" : " Not Found") + "\r\n"
-                    + "Content-Type: application/json; charset=utf-8\r\n"
+                    + "Content-Type: " + ctype + "\r\n"
                     + "Access-Control-Allow-Origin: *\r\n"
                     + "Access-Control-Allow-Headers: *\r\n"
-                    + (path.startsWith("/stream/") || path.contains("/local") || path.contains("releases")
+                    + (path.startsWith("/stream/") || path.startsWith(SubMakerSk.PREFIX) || path.contains("/local") || path.contains("releases")
                             ? "Cache-Control: no-cache\r\n" : "Cache-Control: max-age=600\r\n")
                     + "Content-Length: " + b.length + "\r\n"
                     + "Connection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));

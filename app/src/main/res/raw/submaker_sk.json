@@ -1,0 +1,317 @@
+{
+"version": "SubMaker 1.4.98",
+"pairs": [
+{
+"en": "This SubDL API key cannot download more files right now.\\nCheck its SubDL usage, wait for the quota reset, use another key or plan, or choose another provider.",
+"sk": "Tento kľúč SubDL teraz nemôže sťahovať.\nPočkaj na obnovenie limitu, použi iný kľúč alebo vyber iný zdroj."
+},
+{
+"en": "OpenSubtitles Auth mode is active without credentials, so downloads hit the basic rate limit. Add your username/password or switch to V3 (no login).",
+"sk": "OpenSubtitles je v režime s prihlásením, ale bez mena a hesla, preto má základný limit. Doplň prihlásenie alebo prepni na V3."
+},
+{
+"en": "Your {fields} could not be loaded properly.\\nThis can happen after server updates.\\nPlease re-enter your credentials in the addon config page.",
+"sk": "Nepodarilo sa načítať: {fields}.\nMôže sa to stať po aktualizácii servera.\nZadaj prihlasovacie údaje znova v nastavení doplnku."
+},
+{
+"en": "(PROHIBITED_CONTENT) Subtitle content was filtered by Gemini.\\nPlease retry, or try a different subtitle from the list.",
+"sk": "(PROHIBITED_CONTENT) Gemini titulky zablokoval.\nSkús znova alebo vyber iné titulky zo zoznamu."
+},
+{
+"en": "(503) Service Unavailable - Wait a moment for Gemini to recover,\\nthen click this subtitle again to retry translation.",
+"sk": "(503) Služba nedostupná. Chvíľu počkaj,\npotom klikni na tieto titulky znova."
+},
+{
+"en": "(MAX_TOKENS) Try translating a different subtitle file.\\nAnother model may help. Please let us know if this persists.",
+"sk": "(MAX_TOKENS) Skús preložiť iné titulky.\nMôže pomôcť aj iný model."
+},
+{
+"en": "The subtitle file is too large for a single translation.\\nThe system attempted chunking but still exceeded limits.",
+"sk": "Súbor titulkov je na jeden preklad príliš veľký.\nNepomohlo ani rozdelenie na časti."
+},
+{
+"en": "(429) API Rate/Quota Limit - Gemini is limiting your API key.\\nCheck your API key usage/quota or use another key.",
+"sk": "(429) Limit kľúča API. Gemini obmedzuje tvoj kľúč.\nSkontroluj jeho využitie alebo použi iný kľúč."
+},
+{
+"en": "OpenSubtitles is rate limiting your account. Wait a few minutes, then retry or switch to V3 in the addon config.",
+"sk": "OpenSubtitles obmedzuje tvoj účet. Počkaj pár minút a skús znova, alebo v nastavení prepni na V3."
+},
+{
+"en": "The Gemini API is temporarily overloaded with requests.\\nThis is usually temporary and resolves within minutes.",
+"sk": "Gemini API je dočasne preťažené.\nZvyčajne to o pár minút prejde."
+},
+{
+"en": "Something is wrong or an update broke your SubMaker config. Sorry! Please reconfig and reinstall the addon.",
+"sk": "Niečo sa pokazilo alebo aktualizácia poškodila nastavenie SubMakeru. Doplnok znova nastav a nainštaluj."
+},
+{
+"en": "OpenSubtitles daily download limit reached.\nWait until UTC midnight (00:00) or change to V3 on config page.",
+"sk": "Denný limit sťahovania OpenSubtitles je vyčerpaný.\nPočkaj do polnoci UTC (01:00 u nás) alebo v nastavení prepni na V3."
+},
+{
+"en": "The source subtitle file appears corrupted or invalid.\\nIt may be too small or have formatting issues.",
+"sk": "Zdrojové titulky sú poškodené alebo neplatné.\nMôžu byť príliš malé alebo zle naformátované."
+},
+{
+"en": "This often happens with subtitles that were removed.\\nPlease try a different subtitle from the list",
+"sk": "Zvyčajne ide o titulky, ktoré boli odstránené.\nVyber iné titulky zo zoznamu"
+},
+{
+"en": "Your Gemini API usage limit has been exceeded.\\nCheck your API key usage/quota or use another key.",
+"sk": "Limit tvojho kľúča Gemini API je prekročený.\nSkontroluj jeho využitie alebo použi iný kľúč."
+},
+{
+"en": "Add your OpenSubtitles username/password in the addon config or switch to V3 (no login needed).",
+"sk": "Doplň meno a heslo OpenSubtitles v nastavení doplnku alebo prepni na V3 (bez prihlásenia)."
+},
+{
+"en": "Update your Gemini API key in the addon configuration,\\nthen reinstall the addon and try again.",
+"sk": "Oprav kľúč Gemini API v nastavení doplnku,\npotom doplnok znova nainštaluj a skús to znova."
+},
+{
+"en": "The subtitle content was blocked by safety filters.\\nThis is rare and usually a false positive.",
+"sk": "Obsah titulkov zablokovali bezpečnostné filtre.\nStáva sa to zriedka a zvyčajne omylom."
+},
+{
+"en": "SubSource API did not respond in time. Try again in a few minutes or pick a different subtitle.",
+"sk": "SubSource neodpovedal včas. Skús to o pár minút alebo vyber iné titulky."
+},
+{
+"en": "Your Gemini API key is invalid or rejected.\\nPlease check that your API key is correct.",
+"sk": "Kľúč Gemini API je neplatný alebo odmietnutý.\nSkontroluj, či je kľúč správny."
+},
+{
+"en": "Click the same subtitle to reload. Partial results will appear as they are ready.",
+"sk": "Klikni na tie isté titulky znova. Preložené časti sa budú postupne pridávať."
+},
+{
+"en": "An unexpected error occurred.\\nClick this subtitle again to retry translation.",
+"sk": "Nastala neočakávaná chyba.\nKlikni na tieto titulky znova a preklad sa zopakuje."
+},
+{
+"en": "DeepL API usage limit reached. Check your plan/limits or wait for quota reset.",
+"sk": "Limit DeepL API je vyčerpaný. Skontroluj predplatné alebo počkaj na obnovenie."
+},
+{
+"en": "Too many requests in a short period.\\nPlease wait a few minutes and try again.",
+"sk": "Príliš veľa požiadaviek za krátky čas.\nPočkaj pár minút a skús znova."
+},
+{
+"en": "Too many requests to the V3 service. Please wait a few minutes and try again.",
+"sk": "Príliš veľa požiadaviek na V3. Počkaj pár minút a skús znova."
+},
+{
+"en": "(CORRUPT_SOURCE) Please retry or try a different subtitle from the list.",
+"sk": "(CORRUPT_SOURCE) Skús znova alebo vyber iné titulky zo zoznamu."
+},
+{
+"en": "Both the main and secondary providers failed to translate this batch.",
+"sk": "Túto časť nepreložila hlavná ani záložná služba."
+},
+{
+"en": "Too many concurrent translations for this user (limit: {limit}).",
+"sk": "Príliš veľa prekladov naraz (limit: {limit})."
+},
+{
+"en": "Click to reload. Partial results will appear as they are ready.",
+"sk": "Klikni na tie isté titulky znova. Preložené časti sa budú postupne pridávať."
+},
+{
+"en": "Wait until UTC midnight (00:00) or change to V3 on config page.",
+"sk": "Počkaj do polnoci UTC (01:00 u nás) alebo v nastavení prepni na V3."
+},
+{
+"en": "Please try again in a few minutes or try a different subtitle.",
+"sk": "Skús to o pár minút alebo vyber iné titulky."
+},
+{
+"en": "Service temporarily unavailable. Try again in a few minutes.",
+"sk": "Služba je dočasne nedostupná. Skús to o pár minút."
+},
+{
+"en": "Reload this subtitle to get more as translation gets ready.",
+"sk": "Neskôr titulky načítaj znova, pribudne ďalší preklad"
+},
+{
+"en": "Quick fix: Open this link to reinstall with fresh config:",
+"sk": "Rýchla oprava: otvor tento odkaz a nainštaluj doplnok s novým nastavením:"
+},
+{
+"en": "Check your Gemini API key usage/quota or use another key.",
+"sk": "Skontroluj využitie kľúča Gemini API alebo použi iný kľúč."
+},
+{
+"en": "A fresh config was created. Use this token to reinstall:",
+"sk": "Vytvorilo sa nové nastavenie. Na novú inštaláciu použi tento token:"
+},
+{
+"en": "This informational subtitle was generated by the addon.",
+"sk": "Tieto informačné titulky vytvoril doplnok."
+},
+{
+"en": "This informational subtitle was generated by the addon.",
+"sk": "Tieto informačné titulky vytvoril doplnok."
+},
+{
+"en": "The subtitle file appears to be invalid or incomplete.",
+"sk": "Súbor titulkov je zrejme neplatný alebo neúplný."
+},
+{
+"en": "Subtitle provider temporarily unavailable (Error 503)",
+"sk": "Zdroj titulkov je dočasne nedostupný (chyba 503)"
+},
+{
+"en": "Translation Failed: Gemini Rejected Server Location",
+"sk": "Preklad zlyhal: Gemini odmietol polohu servera"
+},
+{
+"en": "The subtitle file is too small and seems corrupted.",
+"sk": "Súbor titulkov je príliš malý a zrejme poškodený."
+},
+{
+"en": "Please fix your username/password in addon config",
+"sk": "Oprav meno a heslo v nastavení doplnku"
+},
+{
+"en": "Your session token was not found or has expired.",
+"sk": "Prihlasovací token sa nenašiel alebo vypršal."
+},
+{
+"en": "An unexpected error occurred during translation.",
+"sk": "Pri preklade nastala neočakávaná chyba."
+},
+{
+"en": "{reason}\\nTry a different subtitle or provider.",
+"sk": "{reason}\nVyber iné titulky alebo iný zdroj."
+},
+{
+"en": "Translation Failed: Usage Limit Reached (DeepL)",
+"sk": "Preklad zlyhal: limit DeepL je vyčerpaný"
+},
+{
+"en": "Please wait for one to finish, then try again.",
+"sk": "Počkaj, kým sa niektorý dokončí, a skús znova."
+},
+{
+"en": "Translation Failed: Authentication Error (403)",
+"sk": "Preklad zlyhal: chyba overenia (403)"
+},
+{
+"en": "{service} rejected your API key or credentials",
+"sk": "{service} odmietol tvoj kľúč alebo prihlásenie"
+},
+{
+"en": "Translation Failed: Usage Limit Reached (429)",
+"sk": "Preklad zlyhal: limit použitia je vyčerpaný (429)"
+},
+{
+"en": "Translation Failed: Usage Limit Reached (429)",
+"sk": "Preklad zlyhal: limit použitia je vyčerpaný (429)"
+},
+{
+"en": "Translation Failed: Service Overloaded (503)",
+"sk": "Preklad zlyhal: služba je preťažená (503)"
+},
+{
+"en": "OpenSubtitles daily download limit reached",
+"sk": "Denný limit sťahovania OpenSubtitles je vyčerpaný"
+},
+{
+"en": "Please reconfig and reinstall the addon.",
+"sk": "Doplnok znova nastav a nainštaluj."
+},
+{
+"en": "Translation Failed: Invalid Source File",
+"sk": "Preklad zlyhal: neplatný zdrojový súbor"
+},
+{
+"en": "Reload this subtitle later to get more",
+"sk": "Neskôr titulky načítaj znova, pribudne ďalší preklad"
+},
+{
+"en": "OpenSubtitles rate limit reached (429)",
+"sk": "OpenSubtitles obmedzil počet požiadaviek (429)"
+},
+{
+"en": "OpenSubtitles V3 download error (429)",
+"sk": "Chyba sťahovania OpenSubtitles V3 (429)"
+},
+{
+"en": "OpenSubtitles V3 download error (503)",
+"sk": "Chyba sťahovania OpenSubtitles V3 (503)"
+},
+{
+"en": "Translation Failed: Content Too Large",
+"sk": "Preklad zlyhal: titulky sú príliš veľké"
+},
+{
+"en": "Translation Failed: Content Filtered",
+"sk": "Preklad zlyhal: obsah bol zablokovaný"
+},
+{
+"en": "SubSource download failed (timeout)",
+"sk": "Sťahovanie zo SubSource zlyhalo (časový limit)"
+},
+{
+"en": "OpenSubtitles credentials required",
+"sk": "OpenSubtitles potrebuje prihlásenie"
+},
+{
+"en": "{service} rate limit reached (429)",
+"sk": "{service} obmedzil počet požiadaviek (429)"
+},
+{
+"en": "SubDL download quota reached (429)",
+"sk": "Limit sťahovania SubDL je vyčerpaný (429)"
+},
+{
+"en": "Subtitle Not Available (Error 404)",
+"sk": "Titulky nie sú k dispozícii (chyba 404)"
+},
+{
+"en": "Configuration Issue Detected",
+"sk": "Problém s nastavením"
+},
+{
+"en": "OpenSubtitles login failed",
+"sk": "Prihlásenie do OpenSubtitles zlyhalo"
+},
+{
+"en": "Subtitle Problem Detected",
+"sk": "Problém s titulkami"
+},
+{
+"en": "{service} download failed",
+"sk": "Sťahovanie z {service} zlyhalo"
+},
+{
+"en": "Download failed: {reason}",
+"sk": "Sťahovanie zlyhalo: {reason}"
+},
+{
+"en": "TRANSLATION IN PROGRESS",
+"sk": "PREKLAD PREBIEHA"
+},
+{
+"en": "Authentication Error",
+"sk": "Chyba overenia"
+},
+{
+"en": "Configuration Error",
+"sk": "Chyba nastavenia"
+},
+{
+"en": "Translation Failed",
+"sk": "Preklad zlyhal"
+},
+{
+"en": "Sub Toolbox",
+"sk": "Nástroje titulkov"
+},
+{
+"en": "Sub Toolbox",
+"sk": "Nástroje titulkov"
+}
+]
+}
