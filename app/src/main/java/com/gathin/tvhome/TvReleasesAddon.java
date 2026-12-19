@@ -78,6 +78,8 @@ final class TvReleasesAddon {
     private static final long DOCS_MS = 6 * 3600_000L;
     private static final Pattern SKIP = Pattern.compile("skip=(\\d+)");
     private JSONObject ids;      // normalized title -> {id, name, poster, ...} or {miss: time}
+    private final File skFile;   // IMDb id -> Slovak/Czech title, plot, rating and genres from TMDB
+    private JSONObject sk;
     private final String jfUrl;
     private final File jfKeyFile;
     private volatile String jfUser;
@@ -114,6 +116,7 @@ final class TvReleasesAddon {
         File dir = c.getExternalFilesDir(null) != null ? c.getExternalFilesDir(null) : c.getFilesDir();
         catalogFile = new File(dir, "tvreleases.json");
         idsFile = new File(dir, "tvreleases_ids.json");
+        skFile = new File(dir, "tvreleases_sk.json");
         movieFile = new File(dir, "movreleases.json");
         String u = c.getString(R.string.jellyfin_url).trim();
         jfUrl = u.endsWith("/") ? u.substring(0, u.length() - 1) : u;
@@ -132,8 +135,10 @@ final class TvReleasesAddon {
                 movieBuiltAt = movieFile.lastModified();
             }
             ids = idsFile.isFile() ? new JSONObject(read(idsFile)) : new JSONObject();
+            sk = skFile.isFile() ? new JSONObject(read(skFile)) : new JSONObject();
         } catch (Exception e) {
             ids = new JSONObject();
+            sk = new JSONObject();
         }
         keepFresh();
     }
@@ -869,6 +874,87 @@ final class TvReleasesAddon {
         return s.toLowerCase(Locale.ROOT).replace("&", "and").replaceAll("[^a-z0-9]", "");
     }
 
+    // ---------------------------------------------------------------- Slovak / Czech details (TMDB)
+
+    private static final long SK_FULL_MS = 14L * 24 * 3600_000L;    // ratings move slowly
+    private static final long SK_EMPTY_MS = 2L * 24 * 3600_000L;    // a new title gets its translation later
+    private static final java.util.Map<Integer, String> GENRES = new java.util.HashMap<>();
+    static {
+        Object[] g = {28, "Akčný", 12, "Dobrodružný", 16, "Animovaný", 35, "Komédia", 80, "Krimi", 99, "Dokumentárny",
+                18, "Dráma", 10751, "Rodinný", 14, "Fantasy", 36, "Historický", 27, "Horor", 10402, "Hudobný",
+                9648, "Mysteriózny", 10749, "Romantický", 878, "Sci-fi", 10770, "TV film", 53, "Thriller",
+                10752, "Vojnový", 37, "Western", 10759, "Akčný a dobrodružný", 10762, "Pre deti", 10763, "Spravodajský",
+                10764, "Reality", 10765, "Sci-fi a fantasy", 10766, "Telenovela", 10767, "Talk show",
+                10768, "Vojnový a politický"};
+        for (int i = 0; i < g.length; i += 2) GENRES.put((Integer) g[i], (String) g[i + 1]);
+    }
+
+    /**
+     * The catalog text of a title: its Slovak (or Czech) name, the TMDB rating and genres, the "new" line, then the plot
+     * in Slovak, Czech when TMDB has no Slovak one, else Cinemeta's English one. Looked up by IMDb id, cached in skFile.
+     */
+    private String local(JSONObject m, boolean tv, String news) {
+        String plot = m.optString("description");
+        String head = "";
+        try {
+            JSONObject d = skDetails(m.getString("id"), tv);
+            if (d != null) {
+                List<String> parts = new ArrayList<>();
+                String title = d.optString("title");
+                // TMDB gives the original title when it has no Slovak one: show only a real translation.
+                if (!title.isEmpty() && !norm(title).equals(norm(m.optString("name")))
+                        && !norm(title).equals(norm(d.optString("original")))) parts.add(title);
+                if (d.optInt("votes") >= 5 && d.optDouble("rating") > 0) {
+                    parts.add("★ " + String.format(Locale.forLanguageTag("sk"), "%.1f", d.optDouble("rating")) + " (TMDB)");
+                }
+                if (!d.optString("genres").isEmpty()) parts.add(d.optString("genres"));
+                head = String.join(" · ", parts);
+                if (!d.optString("plot").isEmpty()) plot = d.optString("plot");
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "sk " + m.optString("id") + ": " + e.getClass().getSimpleName());
+        }
+        return (head.isEmpty() ? "" : head + "\n") + news + (plot.isEmpty() ? "" : "\n\n" + plot);
+    }
+
+    private JSONObject skDetails(String imdb, boolean tv) throws Exception {
+        if (!imdb.startsWith("tt") || tmdbKey().isEmpty()) return null;
+        JSONObject c = sk.optJSONObject(imdb);
+        long now = System.currentTimeMillis();
+        if (c != null && (c.has("original") || !c.has("title"))
+                && now - c.optLong("at") < (c.optString("plot").isEmpty() ? SK_EMPTY_MS : SK_FULL_MS)) return c;
+        JSONObject f = new JSONObject(tmdb("/find/" + imdb + "?external_source=imdb_id&language=sk-SK"));
+        JSONArray r = f.optJSONArray(tv ? "tv_results" : "movie_results");
+        if (r == null || r.length() == 0) r = f.optJSONArray(tv ? "movie_results" : "tv_results");
+        if (r == null || r.length() == 0) {
+            JSONObject miss = new JSONObject().put("at", now);
+            sk.put(imdb, miss);
+            return miss;
+        }
+        JSONObject t = r.getJSONObject(0);
+        boolean isTv = t.has("name") && !t.has("title");
+        String plot = t.optString("overview").trim();
+        if (plot.isEmpty()) {
+            JSONObject cs = new JSONObject(tmdb("/" + (isTv ? "tv/" : "movie/") + t.getInt("id") + "?language=cs-CZ"));
+            plot = cs.optString("overview").trim();
+        }
+        List<String> genres = new ArrayList<>();
+        JSONArray g = t.optJSONArray("genre_ids");
+        for (int i = 0; g != null && i < g.length() && genres.size() < 3; i++) {
+            String name = GENRES.get(g.optInt(i));
+            if (name != null) genres.add(name);
+        }
+        JSONObject d = new JSONObject().put("at", now)
+                .put("title", t.optString(isTv ? "name" : "title").trim())
+                .put("original", t.optString(isTv ? "original_name" : "original_title").trim())
+                .put("plot", plot)
+                .put("rating", t.optDouble("vote_average", 0))
+                .put("votes", t.optInt("vote_count"))
+                .put("genres", String.join(", ", genres));
+        sk.put(imdb, d);
+        return d;
+    }
+
     // ---------------------------------------------------------------- refresh
 
     private synchronized void refresh() {
@@ -910,13 +996,13 @@ final class TvReleasesAddon {
                         .put("poster", m.optString("poster", ""))
                         .put("posterShape", "poster")
                         .put("releaseInfo", ep.toString())
-                        .put("description", "Nové: " + ep + (when.isEmpty() ? "" : " (" + when + ")")
-                                + (m.optString("description").isEmpty() ? "" : "\n\n" + m.optString("description")));
+                        .put("description", local(m, true, "Nové: " + ep + (when.isEmpty() ? "" : " (" + when + ")")));
                 if (!m.optString("background").isEmpty()) out.put("background", m.optString("background"));
                 if (!m.optString("logo").isEmpty()) out.put("logo", m.optString("logo"));
                 metas.put(out);
             }
             String json = new JSONObject().put("metas", metas).toString();
+            write(skFile, sk.toString());
             catalogJson = json;
             builtAt = System.currentTimeMillis();
             write(catalogFile, json);
@@ -969,14 +1055,14 @@ final class TvReleasesAddon {
                         .put("poster", m.optString("poster", ""))
                         .put("posterShape", "poster")
                         .put("releaseInfo", info)
-                        .put("description", "Nové" + (when.isEmpty() ? "" : " (" + when + ")")
-                                + (note.isEmpty() ? "" : " · " + note)
-                                + (m.optString("description").isEmpty() ? "" : "\n\n" + m.optString("description")));
+                        .put("description", local(m, false, "Nové" + (when.isEmpty() ? "" : " (" + when + ")")
+                                + (note.isEmpty() ? "" : " · " + note)));
                 if (!m.optString("background").isEmpty()) out.put("background", m.optString("background"));
                 if (!m.optString("logo").isEmpty()) out.put("logo", m.optString("logo"));
                 metas.put(out);
             }
             String json = new JSONObject().put("metas", metas).toString();
+            write(skFile, sk.toString());
             movieJson = json;
             movieBuiltAt = System.currentTimeMillis();
             write(movieFile, json);
